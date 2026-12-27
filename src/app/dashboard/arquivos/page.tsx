@@ -7,9 +7,12 @@ import {
   Folder,
   FileText,
   Trash2,
-  ExternalLink,
+  Download,
   ChevronRight,
-  Home
+  Home,
+  Search,
+  X,
+  HardDrive
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { getPerfilProfessor } from '@/lib/auth'
@@ -31,44 +34,55 @@ interface Arquivo {
   created_at: string
 }
 
+function formatarTamanho(bytes: number | null) {
+  if (!bytes || bytes === 0) return '0 KB'
+  const kb = bytes / 1024
+  if (kb < 1024) return `${kb.toFixed(0)} KB`
+  const mb = kb / 1024
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`
+  return `${mb.toFixed(1)} MB`
+}
+
 export default function ArquivosPage() {
   const [pastas, setPastas] = useState<Pasta[]>([])
   const [arquivos, setArquivos] = useState<Arquivo[]>([])
-  const [pastaAtualId, setPastaAtualId] = useState<string | null>(null)
   const [caminhoPastas, setCaminhoPastas] = useState<Pasta[]>([])
+  const pastaAtual = caminhoPastas.length > 0 ? caminhoPastas[caminhoPastas.length - 1] : null
 
-  const [novaPastaNome, setNovaPastaNome] = useState('')
-  const [criandoPasta, setCriandoPasta] = useState(false)
-  const [enviandoArquivo, setEnviandoArquivo] = useState(false)
+  const [busca, setBusca] = useState('')
   const [carregando, setCarregando] = useState(true)
+  const [enviandoArquivo, setEnviandoArquivo] = useState(false)
   const [erro, setErro] = useState('')
+  const [sucesso, setSucesso] = useState('')
 
-  const inputFileRef = useRef<HTMLInputElement | null>(null)
+  const [modalPastaAberto, setModalPastaAberto] = useState(false)
+  const [nomeNovaPasta, setNomeNovaPasta] = useState('')
+  const [criandoPasta, setCriandoPasta] = useState(false)
+
+  const inputArquivoRef = useRef<HTMLInputElement | null>(null)
 
   async function carregarConteudo() {
     setCarregando(true)
     setErro('')
 
-    let queryPastas = supabase
+    const parentId = pastaAtual?.id || null
+
+    const queryPastas = supabase
       .from('pastas')
       .select('id, nome, pasta_pai_id, created_at')
       .order('nome', { ascending: true })
 
-    if (pastaAtualId) {
-      queryPastas = queryPastas.eq('pasta_pai_id', pastaAtualId)
-    } else {
-      queryPastas = queryPastas.is('pasta_pai_id', null)
-    }
-
-    let queryArquivos = supabase
+    const queryArquivos = supabase
       .from('arquivos')
       .select('id, nome, storage_key, mime_type, tamanho_bytes, pasta_id, created_at')
       .order('created_at', { ascending: false })
 
-    if (pastaAtualId) {
-      queryArquivos = queryArquivos.eq('pasta_id', pastaAtualId)
+    if (parentId) {
+      queryPastas.eq('pasta_pai_id', parentId)
+      queryArquivos.eq('pasta_id', parentId)
     } else {
-      queryArquivos = queryArquivos.is('pasta_id', null)
+      queryPastas.is('pasta_pai_id', null)
+      queryArquivos.is('pasta_id', null)
     }
 
     const [resPastas, resArquivos] = await Promise.all([queryPastas, queryArquivos])
@@ -90,14 +104,33 @@ export default function ArquivosPage() {
 
   useEffect(() => {
     carregarConteudo()
-  }, [pastaAtualId])
+  }, [pastaAtual?.id])
+
+  function entrarNaPasta(pasta: Pasta) {
+    setBusca('')
+    setErro('')
+    setSucesso('')
+    setCaminhoPastas((prev) => [...prev, pasta])
+  }
+
+  function navegarParaIndice(index: number) {
+    setBusca('')
+    setErro('')
+    setSucesso('')
+    if (index === -1) {
+      setCaminhoPastas([])
+    } else {
+      setCaminhoPastas((prev) => prev.slice(0, index + 1))
+    }
+  }
 
   async function handleCriarPasta(e: React.FormEvent) {
     e.preventDefault()
-    if (!novaPastaNome.trim()) return
+    if (!nomeNovaPasta.trim()) return
 
     setCriandoPasta(true)
     setErro('')
+    setSucesso('')
 
     const perfil = await getPerfilProfessor()
     if (!perfil) {
@@ -108,25 +141,29 @@ export default function ArquivosPage() {
 
     const { error } = await supabase.from('pastas').insert({
       pessoa_id: perfil.pessoaId,
-      nome: novaPastaNome.trim(),
-      pasta_pai_id: pastaAtualId
+      nome: nomeNovaPasta.trim(),
+      pasta_pai_id: pastaAtual?.id || null
     })
 
     if (error) {
       setErro(`Erro ao criar pasta: ${error.message}`)
     } else {
-      setNovaPastaNome('')
+      setNomeNovaPasta('')
+      setModalPastaAberto(false)
+      setSucesso('Pasta criada com sucesso.')
       await carregarConteudo()
     }
+
     setCriandoPasta(false)
   }
 
   async function handleUploadArquivos(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = e.target.files
-    if (!files || files.length === 0) return
+    const lista = e.target.files
+    if (!lista || lista.length === 0) return
 
     setEnviandoArquivo(true)
     setErro('')
+    setSucesso('')
 
     const perfil = await getPerfilProfessor()
     if (!perfil) {
@@ -135,8 +172,63 @@ export default function ArquivosPage() {
       return
     }
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i]
+    // 1. Consulta o uso atual e os limites do plano do professor
+    const [resUso, resAssinatura, resPlanoGratuito] = await Promise.all([
+      supabase
+        .from('uso_armazenamento')
+        .select('storage_usado_bytes, arquivos_total')
+        .maybeSingle(),
+      supabase
+        .from('assinaturas')
+        .select('status, planos(nome, limite_arquivos, limite_storage_bytes)')
+        .eq('status', 'ativa')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('planos')
+        .select('nome, limite_arquivos, limite_storage_bytes')
+        .eq('nome', 'Gratuito')
+        .maybeSingle()
+    ])
+
+    const planoAtivoRel = resAssinatura.data?.planos as
+      | { nome: string; limite_arquivos: number; limite_storage_bytes: number }
+      | { nome: string; limite_arquivos: number; limite_storage_bytes: number }[]
+      | null
+      | undefined
+
+    const planoAtivo = Array.isArray(planoAtivoRel) ? planoAtivoRel[0] : planoAtivoRel
+    const plano = planoAtivo || resPlanoGratuito.data || {
+      nome: 'Gratuito',
+      limite_arquivos: 15,
+      limite_storage_bytes: 52428800
+    }
+
+    let bytesUsados = Number(resUso.data?.storage_usado_bytes || 0)
+    let arquivosUsados = Number(resUso.data?.arquivos_total || 0)
+    const limiteBytes = Number(plano.limite_storage_bytes || 52428800)
+    const limiteArquivos = Number(plano.limite_arquivos || 15)
+
+    let enviadosComSucesso = 0
+
+    // 2. Valida e envia cada arquivo selecionado
+    for (const file of Array.from(lista)) {
+      if (arquivosUsados + 1 > limiteArquivos) {
+        setErro(
+          `Limite do plano ${plano.nome} atingido (${limiteArquivos} arquivos). Exclua arquivos antigos ou faça upgrade para o plano Pro.`
+        )
+        break
+      }
+
+      if (bytesUsados + file.size > limiteBytes) {
+        const limiteMb = (limiteBytes / (1024 * 1024)).toFixed(0)
+        setErro(
+          `Espaço insuficiente no plano ${plano.nome} (limite de ${limiteMb} MB). O arquivo "${file.name}" ultrapassa sua cota atual.`
+        )
+        break
+      }
+
       const nomeLimpo = file.name.replace(/[^a-zA-Z0-9._-]/g, '_')
       const storageKey = `${perfil.authUserId}/${Date.now()}_${nomeLimpo}`
 
@@ -145,13 +237,13 @@ export default function ArquivosPage() {
         .upload(storageKey, file)
 
       if (uploadError) {
-        setErro(`Erro ao enviar "${file.name}": ${uploadError.message}`)
+        setErro(`Erro no upload de "${file.name}": ${uploadError.message}`)
         continue
       }
 
       const { error: dbError } = await supabase.from('arquivos').insert({
         pessoa_id: perfil.pessoaId,
-        pasta_id: pastaAtualId,
+        pasta_id: pastaAtual?.id || null,
         nome: file.name,
         storage_key: storageKey,
         mime_type: file.type || null,
@@ -159,25 +251,35 @@ export default function ArquivosPage() {
       })
 
       if (dbError) {
-        setErro(`Erro ao salvar registro de "${file.name}": ${dbError.message}`)
+        setErro(`Arquivo enviado, mas falhou ao registrar no banco: ${dbError.message}`)
+      } else {
+        bytesUsados += file.size
+        arquivosUsados += 1
+        enviadosComSucesso += 1
       }
     }
 
-    if (inputFileRef.current) {
-      inputFileRef.current.value = ''
+    if (enviadosComSucesso > 0) {
+      setSucesso(
+        enviadosComSucesso === 1
+          ? 'Arquivo enviado com sucesso!'
+          : `${enviadosComSucesso} arquivos enviados com sucesso!`
+      )
     }
-    await carregarConteudo()
+
+    e.target.value = ''
     setEnviandoArquivo(false)
+    await carregarConteudo()
   }
 
-  async function handleAbrirArquivo(storageKey: string) {
+  async function handleAbrirArquivo(arquivo: Arquivo) {
     setErro('')
     const { data, error } = await supabase.storage
       .from('materiais-aulas')
-      .createSignedUrl(storageKey, 60)
+      .createSignedUrl(arquivo.storage_key, 300)
 
     if (error || !data?.signedUrl) {
-      setErro(`Erro ao gerar link do arquivo: ${error?.message || 'Link indisponível'}`)
+      setErro(`Não foi possível abrir o arquivo: ${error?.message || 'Erro desconhecido'}`)
       return
     }
 
@@ -185,190 +287,216 @@ export default function ArquivosPage() {
   }
 
   async function handleExcluirArquivo(arquivo: Arquivo) {
-    if (!confirm(`Excluir permanentemente o arquivo "${arquivo.nome}"?`)) return
+    if (!confirm(`Deseja excluir o arquivo "${arquivo.nome}"?`)) return
 
-    const { count, error: checkError } = await supabase
-      .from('aula_arquivos')
-      .select('id', { count: 'exact', head: true })
-      .eq('arquivo_id', arquivo.id)
-
-    if (checkError) {
-      setErro(`Erro ao verificar vínculos: ${checkError.message}`)
-      return
-    }
-
-    if (count && count > 0) {
-      setErro(
-        `Este arquivo está anexado a ${count} aula(s). Remova o anexo da aula em "Minhas Aulas" antes de excluí-lo.`
-      )
-      return
-    }
-
-    const { error: dbError } = await supabase.from('arquivos').delete().eq('id', arquivo.id)
-    if (dbError) {
-      setErro(`Erro ao remover registro do banco: ${dbError.message}`)
-      return
-    }
+    setErro('')
+    setSucesso('')
 
     const { error: storageError } = await supabase.storage
       .from('materiais-aulas')
       .remove([arquivo.storage_key])
 
     if (storageError) {
-      setErro(`Registro removido, mas houve erro ao limpar o Storage: ${storageError.message}`)
+      setErro(`Erro ao remover do armazenamento: ${storageError.message}`)
+      return
     }
 
+    const { error: dbError } = await supabase.from('arquivos').delete().eq('id', arquivo.id)
+    if (dbError) {
+      setErro(`Erro ao remover registro: ${dbError.message}`)
+      return
+    }
+
+    setSucesso('Arquivo excluído com sucesso.')
     await carregarConteudo()
   }
 
   async function handleExcluirPasta(pasta: Pasta) {
-    if (!confirm(`Excluir a pasta "${pasta.nome}"? (Ela deve estar vazia)`)) return
+    if (
+      !confirm(
+        `Deseja excluir a pasta "${pasta.nome}"? Certifique-se de que ela esteja vazia.`
+      )
+    )
+      return
+
+    setErro('')
+    setSucesso('')
 
     const { error } = await supabase.from('pastas').delete().eq('id', pasta.id)
     if (error) {
-      setErro(`Não foi possível excluir a pasta (verifique se está vazia): ${error.message}`)
-    } else {
-      await carregarConteudo()
+      setErro(
+        `Não foi possível excluir a pasta (verifique se ela está vazia): ${error.message}`
+      )
+      return
     }
+
+    setSucesso('Pasta excluída com sucesso.')
+    await carregarConteudo()
   }
 
-  function entrarNaPasta(pasta: Pasta) {
-    setCaminhoPastas([...caminhoPastas, pasta])
-    setPastaAtualId(pasta.id)
-  }
-
-  function navegarParaBreadcrumb(index: number) {
-    if (index === -1) {
-      setCaminhoPastas([])
-      setPastaAtualId(null)
-    } else {
-      const novoCaminho = caminhoPastas.slice(0, index + 1)
-      setCaminhoPastas(novoCaminho)
-      setPastaAtualId(novoCaminho[novoCaminho.length - 1].id)
-    }
-  }
-
-  function formatarTamanho(bytes: number | null) {
-    if (!bytes) return '0 KB'
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
-  }
+  const termoBusca = busca.trim().toLowerCase()
+  const pastasFiltradas = pastas.filter((p) => p.nome.toLowerCase().includes(termoBusca))
+  const arquivosFiltrados = arquivos.filter((a) => a.nome.toLowerCase().includes(termoBusca))
 
   return (
     <div className="max-w-5xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-grafite tracking-tight">Arquivos e Pastas</h1>
-        <p className="text-sm text-grafite/70 mt-0.5">
-          Organize seus PDFs, slides, listas de exercícios e materiais de apoio para anexar às aulas.
-        </p>
-      </div>
+      {/* Cabeçalho */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-[#292B28] tracking-tight">
+            Arquivos e Pastas
+          </h1>
+          <p className="text-sm text-[#292B28]/70 mt-0.5">
+            Organize PDFs, slides, atividades e materiais de apoio das suas aulas.
+          </p>
+        </div>
 
-      {/* Ações: Nova Pasta + Upload de Arquivos */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <form
-          onSubmit={handleCriarPasta}
-          className="flex gap-2 rounded-2xl bg-white/95 p-4 shadow-2xs border border-areia"
-        >
-          <input
-            type="text"
-            value={novaPastaNome}
-            onChange={(e) => setNovaPastaNome(e.target.value)}
-            placeholder="Nome da nova pasta..."
-            className="flex-1 rounded-xl border border-areia bg-offwhite/60 px-3.5 py-2 text-sm text-grafite placeholder:text-grafite/45 focus:border-terracota focus:bg-white focus:outline-none"
-          />
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
-            type="submit"
-            disabled={criandoPasta || !novaPastaNome.trim()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-grafite px-4 py-2 text-sm font-medium text-offwhite hover:bg-grafite/90 disabled:opacity-50 transition-colors"
+            onClick={() => {
+              setNomeNovaPasta('')
+              setErro('')
+              setModalPastaAberto(true)
+            }}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#D8D2C5] bg-white px-4 py-2.5 text-sm font-medium text-[#292B28] hover:bg-[#EAE5DA] transition-colors"
           >
-            <FolderPlus className="h-4 w-4" />
-            <span>{criandoPasta ? 'Criando...' : 'Pasta'}</span>
+            <FolderPlus className="h-4 w-4 text-[#A3A88A]" />
+            <span>Nova Pasta</span>
           </button>
-        </form>
 
-        <div className="flex items-center justify-between rounded-2xl bg-white/95 p-4 shadow-2xs border border-areia">
-          <span className="text-sm text-grafite/75">Enviar materiais para esta pasta</span>
-          <label className="cursor-pointer inline-flex items-center gap-2 rounded-xl bg-terracota px-4 py-2 text-sm font-semibold text-offwhite hover:bg-terracota-hover transition-colors shadow-sm">
+          <button
+            onClick={() => inputArquivoRef.current?.click()}
+            disabled={enviandoArquivo}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#B96F50] px-4 py-2.5 text-sm font-semibold text-[#F4F0E8] shadow-sm hover:bg-[#a65f42] disabled:opacity-50 transition-colors"
+          >
             <Upload className="h-4 w-4" />
-            <span>{enviandoArquivo ? 'Enviando...' : 'Selecionar arquivos'}</span>
-            <input
-              ref={inputFileRef}
-              type="file"
-              multiple
-              onChange={handleUploadArquivos}
-              disabled={enviandoArquivo}
-              className="hidden"
-            />
-          </label>
+            <span>{enviandoArquivo ? 'Enviando...' : 'Enviar Arquivo'}</span>
+          </button>
+
+          <input
+            ref={inputArquivoRef}
+            type="file"
+            multiple
+            onChange={handleUploadArquivos}
+            className="hidden"
+          />
         </div>
       </div>
 
-      {/* Navegação de Caminho (Breadcrumb) */}
-      <nav className="flex flex-wrap items-center gap-1.5 rounded-xl bg-white/95 px-4 py-3 text-sm border border-areia shadow-2xs">
+      {/* Navegação de Pastas (Breadcrumb) */}
+      <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-white/80 border border-[#D8D2C5] px-4 py-2.5 text-sm">
         <button
-          onClick={() => navegarParaBreadcrumb(-1)}
-          className="inline-flex items-center gap-1.5 font-semibold text-terracota hover:text-terracota-hover"
+          onClick={() => navegarParaIndice(-1)}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 transition-colors ${
+            caminhoPastas.length === 0
+              ? 'font-semibold text-[#292B28]'
+              : 'text-[#292B28]/65 hover:bg-[#EAE5DA] hover:text-[#292B28]'
+          }`}
         >
           <Home className="h-3.5 w-3.5" />
-          <span>Início (Raiz)</span>
+          <span>Início</span>
         </button>
 
-        {caminhoPastas.map((pasta, idx) => (
-          <div key={pasta.id} className="flex items-center gap-1.5">
-            <ChevronRight className="h-4 w-4 text-grafite/35" />
-            <button
-              onClick={() => navegarParaBreadcrumb(idx)}
-              className="font-medium text-grafite/80 hover:text-terracota"
-            >
-              {pasta.nome}
-            </button>
-          </div>
-        ))}
-      </nav>
+        {caminhoPastas.map((pasta, idx) => {
+          const eUltima = idx === caminhoPastas.length - 1
+          return (
+            <div key={pasta.id} className="inline-flex items-center gap-1.5">
+              <ChevronRight className="h-3.5 w-3.5 text-[#292B28]/40" />
+              <button
+                onClick={() => navegarParaIndice(idx)}
+                className={`rounded-lg px-2 py-1 transition-colors ${
+                  eUltima
+                    ? 'font-semibold text-[#292B28]'
+                    : 'text-[#292B28]/65 hover:bg-[#EAE5DA] hover:text-[#292B28]'
+                }`}
+              >
+                {pasta.nome}
+              </button>
+            </div>
+          )
+        })}
+      </div>
 
+      {/* Barra de Busca */}
+      <div className="relative">
+        <Search className="h-4 w-4 text-[#292B28]/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <input
+          type="text"
+          value={busca}
+          onChange={(e) => setBusca(e.target.value)}
+          placeholder="Buscar pasta ou arquivo nesta pasta..."
+          className="w-full rounded-xl border border-[#D8D2C5] bg-white/90 pl-10 pr-4 py-2.5 text-sm text-[#292B28] placeholder:text-[#292B28]/45 focus:border-[#B96F50] focus:bg-white focus:outline-none shadow-2xs"
+        />
+      </div>
+
+      {/* Avisos de Erro / Sucesso */}
       {erro && (
-        <div className="rounded-xl bg-rose-50 p-3.5 text-sm text-rose-700 border border-rose-200">
-          {erro}
+        <div className="rounded-xl bg-rose-50 p-3.5 text-sm text-rose-700 border border-rose-200 flex items-center justify-between gap-3">
+          <span>{erro}</span>
+          <button
+            onClick={() => setErro('')}
+            className="text-rose-500 hover:text-rose-800 shrink-0"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 
-      {/* Conteúdo da Pasta Atual */}
-      <div className="rounded-2xl bg-white/95 shadow-2xs border border-areia overflow-hidden">
+      {sucesso && (
+        <div className="rounded-xl bg-[#A3A88A]/20 p-3.5 text-sm text-[#292B28] border border-[#A3A88A]/40 flex items-center justify-between gap-3">
+          <span>{sucesso}</span>
+          <button
+            onClick={() => setSucesso('')}
+            className="text-[#292B28]/60 hover:text-[#292B28] shrink-0"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Conteúdo */}
+      <div className="rounded-2xl bg-white/95 shadow-2xs border border-[#D8D2C5] overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#D8D2C5]/70 bg-[#EAE5DA]/40 flex items-center justify-between">
+          <span className="font-semibold text-sm text-[#292B28]">
+            {pastasFiltradas.length} pasta(s) • {arquivosFiltrados.length} arquivo(s)
+          </span>
+        </div>
+
         {carregando ? (
-          <div className="p-6 text-sm text-grafite/60">Carregando conteúdo...</div>
-        ) : pastas.length === 0 && arquivos.length === 0 ? (
-          <div className="p-10 text-center space-y-2">
-            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-salvia/25 text-grafite">
-              <Folder className="h-5 w-5" />
+          <div className="p-8 text-sm text-[#292B28]/60">Carregando arquivos e pastas...</div>
+        ) : pastasFiltradas.length === 0 && arquivosFiltrados.length === 0 ? (
+          <div className="p-12 text-center space-y-2">
+            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#A3A88A]/25 text-[#292B28]">
+              <HardDrive className="h-5 w-5" />
             </div>
-            <p className="text-sm font-medium text-grafite">Esta pasta está vazia</p>
-            <p className="text-xs text-grafite/65">
-              Crie uma subpasta ou envie arquivos usando os botões acima.
+            <p className="text-sm font-medium text-[#292B28]">Esta pasta está vazia</p>
+            <p className="text-xs text-[#292B28]/65">
+              Crie uma <strong>Nova Pasta</strong> ou clique em <strong>Enviar Arquivo</strong>.
             </p>
           </div>
         ) : (
-          <ul className="divide-y divide-areia/50">
-            {/* Listagem de Pastas */}
-            {pastas.map((pasta) => (
+          <ul className="divide-y divide-[#D8D2C5]/50">
+            {/* Pastas */}
+            {pastasFiltradas.map((pasta) => (
               <li
                 key={pasta.id}
-                className="flex items-center justify-between px-6 py-3.5 hover:bg-offwhite/60 transition-colors"
+                className="flex items-center justify-between px-6 py-3.5 hover:bg-[#F4F0E8]/60 transition-colors"
               >
                 <button
                   onClick={() => entrarNaPasta(pasta)}
-                  className="flex items-center gap-3.5 text-left flex-1 group"
+                  className="flex items-center gap-3.5 text-left min-w-0 flex-1"
                 >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-areia/70 text-grafite group-hover:bg-terracota/15 group-hover:text-terracota transition-colors">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#A3A88A]/25 text-[#292B28]">
                     <Folder className="h-4 w-4" />
                   </div>
-                  <span className="font-semibold text-grafite group-hover:text-terracota transition-colors">
+                  <span className="font-semibold text-sm text-[#292B28] truncate">
                     {pasta.nome}
                   </span>
                 </button>
 
                 <button
                   onClick={() => handleExcluirPasta(pasta)}
-                  className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50 transition-colors"
+                  className="ml-4 inline-flex items-center justify-center rounded-xl border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50 transition-colors"
                   title="Excluir pasta"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -376,19 +504,21 @@ export default function ArquivosPage() {
               </li>
             ))}
 
-            {/* Listagem de Arquivos */}
-            {arquivos.map((arquivo) => (
+            {/* Arquivos */}
+            {arquivosFiltrados.map((arquivo) => (
               <li
                 key={arquivo.id}
-                className="flex items-center justify-between px-6 py-3.5 hover:bg-offwhite/60 transition-colors"
+                className="flex items-center justify-between px-6 py-3.5 hover:bg-[#F4F0E8]/60 transition-colors"
               >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-salvia/25 text-grafite">
+                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#B96F50]/15 text-[#B96F50]">
                     <FileText className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
-                    <p className="font-semibold text-grafite truncate">{arquivo.nome}</p>
-                    <p className="text-xs text-grafite/60">
+                    <p className="font-medium text-sm text-[#292B28] truncate">
+                      {arquivo.nome}
+                    </p>
+                    <p className="text-xs text-[#292B28]/55">
                       {formatarTamanho(arquivo.tamanho_bytes)}
                     </p>
                   </div>
@@ -396,11 +526,11 @@ export default function ArquivosPage() {
 
                 <div className="flex items-center gap-2 shrink-0 ml-4">
                   <button
-                    onClick={() => handleAbrirArquivo(arquivo.storage_key)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-areia bg-offwhite/60 px-3 py-1.5 text-xs font-medium text-grafite hover:bg-areia/40 hover:text-terracota transition-colors"
+                    onClick={() => handleAbrirArquivo(arquivo)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#D8D2C5] bg-white px-3 py-1.5 text-xs font-medium text-[#292B28] hover:bg-[#EAE5DA] transition-colors"
                   >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    <span>Abrir / Baixar</span>
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Abrir</span>
                   </button>
                   <button
                     onClick={() => handleExcluirArquivo(arquivo)}
@@ -415,6 +545,61 @@ export default function ArquivosPage() {
           </ul>
         )}
       </div>
+
+      {/* Modal Nova Pasta */}
+      {modalPastaAberto && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            onClick={() => setModalPastaAberto(false)}
+            className="fixed inset-0 bg-[#292B28]/50 backdrop-blur-[1px]"
+          />
+          <div className="relative z-10 w-full max-w-md rounded-2xl bg-[#F4F0E8] shadow-2xl border border-[#D8D2C5] overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[#D8D2C5] bg-white">
+              <h2 className="font-bold text-[#292B28]">Nova Pasta</h2>
+              <button
+                onClick={() => setModalPastaAberto(false)}
+                className="rounded-lg p-1.5 text-[#292B28]/50 hover:bg-[#F4F0E8] hover:text-[#292B28]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCriarPasta} className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-[#292B28] mb-1">
+                  Nome da pasta *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={nomeNovaPasta}
+                  onChange={(e) => setNomeNovaPasta(e.target.value)}
+                  placeholder="Ex: Lógica de Programação, Slides 2026..."
+                  className="w-full rounded-xl border border-[#D8D2C5] bg-white px-3.5 py-2.5 text-sm text-[#292B28] focus:border-[#B96F50] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalPastaAberto(false)}
+                  className="rounded-xl border border-[#D8D2C5] bg-white px-4 py-2 text-sm font-medium text-[#292B28] hover:bg-[#EAE5DA]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={criandoPasta}
+                  className="rounded-xl bg-[#B96F50] px-5 py-2 text-sm font-semibold text-[#F4F0E8] hover:bg-[#a65f42] disabled:opacity-50"
+                >
+                  {criandoPasta ? 'Criando...' : 'Criar pasta'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -1,277 +1,256 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { useRouter } from 'next/navigation'
-import { Sparkles, CheckCircle2, ArrowRight, BookOpen, CalendarDays, FolderOpen } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import Link from 'next/link'
+import {
+  Sparkles,
+  CheckCircle2,
+  CalendarDays,
+  FolderOpen,
+  Users,
+  ShieldCheck,
+  ArrowRight
+} from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 
-export default function AuthPage() {
-  const router = useRouter()
-  const [modoCadastro, setModoCadastro] = useState(false)
-  const [nome, setNome] = useState('')
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [carregando, setCarregando] = useState(false)
-  const [erro, setErro] = useState('')
-  const [mensagem, setMensagem] = useState('')
+interface Plano {
+  id: string
+  nome: string
+  descricao: string | null
+  limite_arquivos: number | null
+  limite_storage_bytes: number | null
+  preco: number | null
+}
+
+function formatarLimiteBytes(bytes: number | null) {
+  if (!bytes) return '0 MB'
+  const mb = bytes / (1024 * 1024)
+  if (mb >= 1024) return `${(mb / 1024).toFixed(0)} GB`
+  return `${mb.toFixed(0)} MB`
+}
+
+function formatarPreco(preco: number | null) {
+  if (!preco || Number(preco) === 0) return 'Grátis'
+  return Number(preco).toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL'
+  })
+}
+
+export default function LandingPage() {
+  const [planos, setPlanos] = useState<Plano[]>([])
+  const [carregando, setCarregando] = useState(true)
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) {
-        router.replace('/dashboard')
-      }
-    })
-  }, [router])
+    async function carregarPlanos() {
+      const { data } = await supabase
+        .from('planos')
+        .select('id, nome, descricao, limite_arquivos, limite_storage_bytes, preco')
+        .eq('status', 'ativo')
+        .order('preco', { ascending: true })
 
-  async function garantirPerfilBanco(authUserId: string, userEmail: string, userName?: string) {
-    const { data: usuarioExistente } = await supabase
-      .from('usuarios')
-      .select('id, pessoa_id')
-      .eq('auth_user_id', authUserId)
-      .maybeSingle()
-
-    if (usuarioExistente) {
-      await supabase
-        .from('usuarios')
-        .update({ ultimo_login_at: new Date().toISOString() })
-        .eq('id', usuarioExistente.id)
-      return
-    }
-
-    const nomeFinal = userName?.trim() || userEmail.split('@')[0]
-
-    const { data: novaPessoa, error: erroPessoa } = await supabase
-      .from('pessoas')
-      .insert({
-        nome: nomeFinal,
-        email: userEmail
-      })
-      .select('id')
-      .single()
-
-    if (erroPessoa || !novaPessoa) {
-      throw new Error(`Erro ao criar registro em pessoas: ${erroPessoa?.message}`)
-    }
-
-    const { error: erroUsuario } = await supabase.from('usuarios').insert({
-      pessoa_id: novaPessoa.id,
-      auth_user_id: authUserId,
-      ativo: true,
-      ultimo_login_at: new Date().toISOString()
-    })
-
-    if (erroUsuario) {
-      throw new Error(`Erro ao criar registro em usuarios: ${erroUsuario.message}`)
-    }
-  }
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault()
-    setCarregando(true)
-    setErro('')
-    setMensagem('')
-
-    try {
-      if (modoCadastro) {
-        const { data, error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: { nome }
-          }
-        })
-
-        if (error) throw error
-
-        if (data.user && data.session) {
-          await garantirPerfilBanco(data.user.id, email, nome)
-          router.push('/dashboard')
-        } else {
-          setMensagem(
-            'Cadastro realizado! Verifique seu e-mail para confirmar a conta ou faça login.'
-          )
-          setModoCadastro(false)
-        }
-      } else {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email,
-          password
-        })
-
-        if (error) throw error
-
-        if (data.user) {
-          await garantirPerfilBanco(
-            data.user.id,
-            data.user.email || email,
-            data.user.user_metadata?.nome
-          )
-          router.push('/dashboard')
-        }
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Ocorreu um erro inesperado.'
-      setErro(msg)
-    } finally {
+      setPlanos((data as Plano[]) || [])
       setCarregando(false)
     }
-  }
+    carregarPlanos()
+  }, [])
 
   return (
-    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-offwhite text-grafite">
-      {/* Coluna Esquerda: Apresentação Editorial */}
-      <div className="lg:col-span-6 bg-grafite text-offwhite p-8 sm:p-12 lg:p-16 flex flex-col justify-between">
-        <div>
-          <div className="inline-flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-terracota text-offwhite shadow-sm">
-              <Sparkles className="h-5 w-5" />
+    <div className="min-h-screen bg-[#F4F0E8] text-[#292B28]">
+      {/* Cabeçalho */}
+      <header className="sticky top-0 z-30 border-b border-[#D8D2C5] bg-[#F4F0E8]/90 backdrop-blur-sm">
+        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#B96F50] text-[#F4F0E8] shadow-sm">
+              <Sparkles className="h-4 w-4" />
             </div>
-            <div>
-              <span className="font-bold text-xl tracking-tight block leading-none">
-                AulaPlan
-              </span>
-              <span className="text-xs font-medium text-salvia">
-                Gestão Pedagógica
-              </span>
-            </div>
+            <span className="font-bold text-lg tracking-tight">AulaPlan</span>
           </div>
 
-          <div className="mt-14 lg:mt-20 space-y-6 max-w-lg">
-            <span className="inline-block rounded-full bg-white/10 border border-white/15 px-3 py-1 text-xs font-medium text-areia">
-              Feito para professores organizados
-            </span>
+          <div className="flex items-center gap-3">
+            <Link
+              href="#planos"
+              className="hidden sm:inline-block text-sm font-medium text-[#292B28]/75 hover:text-[#292B28]"
+            >
+              Planos
+            </Link>
+            <Link
+              href="/login"
+              className="rounded-xl border border-[#D8D2C5] bg-white px-4 py-2 text-sm font-medium text-[#292B28] hover:bg-[#EAE5DA] transition-colors"
+            >
+              Entrar
+            </Link>
+            <Link
+              href="/login"
+              className="rounded-xl bg-[#B96F50] px-4 py-2 text-sm font-semibold text-[#F4F0E8] hover:bg-[#a65f42] transition-colors"
+            >
+              Começar grátis
+            </Link>
+          </div>
+        </div>
+      </header>
 
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight leading-tight text-offwhite">
-              Seus planos de aula, turmas e materiais em um só caderno digital.
-            </h1>
+      {/* Hero */}
+      <section className="max-w-6xl mx-auto px-6 py-16 md:py-24 text-center space-y-6">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#A3A88A]/25 border border-[#A3A88A]/40 px-3.5 py-1 text-xs font-semibold text-[#292B28]">
+          Feito para professores modernos
+        </span>
+        <h1 className="text-4xl md:text-5xl font-bold tracking-tight max-w-3xl mx-auto leading-tight">
+          Planeje suas aulas, turmas e materiais em um só lugar.
+        </h1>
+        <p className="text-base md:text-lg text-[#292B28]/70 max-w-2xl mx-auto">
+          Chega de perder tempo procurando PDFs no computador ou anotações soltas.
+          Organize cursos, disciplinas, planos de aula e arquivos com segurança.
+        </p>
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+          <Link
+            href="/login"
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#B96F50] px-6 py-3 text-sm font-semibold text-[#F4F0E8] shadow-sm hover:bg-[#a65f42] transition-colors"
+          >
+            <span>Criar minha conta gratuita</span>
+            <ArrowRight className="h-4 w-4" />
+          </Link>
+          <a
+            href="#planos"
+            className="inline-flex items-center justify-center rounded-xl border border-[#D8D2C5] bg-white px-6 py-3 text-sm font-medium text-[#292B28] hover:bg-[#EAE5DA] transition-colors"
+          >
+            Ver planos e preços
+          </a>
+        </div>
+      </section>
 
-            <p className="text-sm sm:text-base text-areia/80 leading-relaxed">
-              Estruture roteiros pedagógicos completos, vincule disciplinas e turmas e acesse seus PDFs e slides de qualquer sala de aula.
+      {/* Benefícios */}
+      <section className="max-w-6xl mx-auto px-6 pb-16">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="rounded-2xl bg-white p-6 border border-[#D8D2C5] shadow-2xs space-y-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#B96F50]/15 text-[#B96F50]">
+              <CalendarDays className="h-5 w-5" />
+            </div>
+            <h3 className="font-bold text-lg">Aulas organizadas</h3>
+            <p className="text-sm text-[#292B28]/70">
+              Registre objetivos, conteúdo, metodologia, avaliação e data de cada aula em poucos cliques.
+            </p>
+          </div>
+
+          <div className="rounded-2xl bg-white p-6 border border-[#D8D2C5] shadow-2xs space-y-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#A3A88A]/25 text-[#292B28]">
+              <FolderOpen className="h-5 w-5" />
+            </div>
+            <h3 className="font-bold text-lg">Pastas e materiais</h3>
+            <p className="text-sm text-[#292B28]/70">
+              Crie pastas e subpastas para guardar PDFs, slides e atividades acessíveis de qualquer lugar.
+            </p>
+          </div>
+
+          <div className="rounded-2xl bg-white p-6 border border-[#D8D2C5] shadow-2xs space-y-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#292B28]/10 text-[#292B28]">
+              <Users className="h-5 w-5" />
+            </div>
+            <h3 className="font-bold text-lg">Cursos e turmas</h3>
+            <p className="text-sm text-[#292B28]/70">
+              Vincule cada plano às suas turmas e disciplinas sem duplicar trabalho durante o semestre.
             </p>
           </div>
         </div>
+      </section>
 
-        <div className="mt-12 pt-8 border-t border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs text-areia/85">
-          <div className="flex items-start gap-2.5">
-            <CalendarDays className="h-4 w-4 text-terracota shrink-0 mt-0.5" />
-            <span>Roteiros prontos para sala e impressão</span>
-          </div>
-          <div className="flex items-start gap-2.5">
-            <BookOpen className="h-4 w-4 text-salvia shrink-0 mt-0.5" />
-            <span>Cursos, disciplinas e turmas conectados</span>
-          </div>
-          <div className="flex items-start gap-2.5">
-            <FolderOpen className="h-4 w-4 text-terracota shrink-0 mt-0.5" />
-            <span>Repositório privado de materiais</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Coluna Direita: Formulário de Acesso */}
-      <div className="lg:col-span-6 flex items-center justify-center p-6 sm:p-12">
-        <div className="w-full max-w-md space-y-6 rounded-2xl bg-white/95 p-8 shadow-sm border border-areia">
-          <div>
-            <h2 className="text-2xl font-bold text-grafite tracking-tight">
-              {modoCadastro ? 'Criar conta de professor' : 'Entrar no AulaPlan'}
-            </h2>
-            <p className="mt-1 text-sm text-grafite/70">
-              {modoCadastro
-                ? 'Configure seu ambiente pedagógico gratuitamente.'
-                : 'Acesse seus planejamentos, turmas e materiais.'}
+      {/* Planos */}
+      <section id="planos" className="bg-[#292B28] text-[#F4F0E8] py-16 md:py-20">
+        <div className="max-w-5xl mx-auto px-6 space-y-10">
+          <div className="text-center space-y-2">
+            <h2 className="text-3xl font-bold tracking-tight">Planos simples e transparentes</h2>
+            <p className="text-sm text-[#F4F0E8]/70">
+              Comece gratuitamente e faça upgrade quando precisar de mais espaço.
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {modoCadastro && (
-              <div>
-                <label className="block text-sm font-medium text-grafite mb-1">
-                  Nome completo
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={nome}
-                  onChange={(e) => setNome(e.target.value)}
-                  placeholder="Ex: Prof. Daniel Silva"
-                  className="w-full rounded-xl border border-areia bg-offwhite/50 px-3.5 py-2.5 text-sm text-grafite placeholder:text-grafite/40 focus:border-terracota focus:bg-white focus:outline-none"
-                />
-              </div>
-            )}
+          {carregando ? (
+            <p className="text-center text-sm text-[#F4F0E8]/60">Carregando planos...</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-3xl mx-auto">
+              {planos.map((plano) => {
+                const ehPago = Number(plano.preco || 0) > 0
+                return (
+                  <div
+                    key={plano.id}
+                    className={`rounded-2xl p-7 border flex flex-col justify-between space-y-6 ${
+                      ehPago
+                        ? 'bg-[#F4F0E8] text-[#292B28] border-[#B96F50]'
+                        : 'bg-white/5 text-[#F4F0E8] border-white/15'
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-xl font-bold">{plano.nome}</h3>
+                        {ehPago && (
+                          <span className="rounded-full bg-[#B96F50] px-2.5 py-0.5 text-[11px] font-semibold text-[#F4F0E8]">
+                            Recomendado
+                          </span>
+                        )}
+                      </div>
+                      <p className={`text-sm ${ehPago ? 'text-[#292B28]/70' : 'text-[#F4F0E8]/70'}`}>
+                        {plano.descricao || 'Ideal para organizar sua rotina docente.'}
+                      </p>
+                      <div className="pt-2">
+                        <span className="text-3xl font-bold">{formatarPreco(plano.preco)}</span>
+                        {ehPago && (
+                          <span className="text-sm text-[#292B28]/65"> /mês</span>
+                        )}
+                      </div>
 
-            <div>
-              <label className="block text-sm font-medium text-grafite mb-1">
-                E-mail
-              </label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="professor@escola.com"
-                className="w-full rounded-xl border border-areia bg-offwhite/50 px-3.5 py-2.5 text-sm text-grafite placeholder:text-grafite/40 focus:border-terracota focus:bg-white focus:outline-none"
-              />
+                      <ul className="space-y-2.5 pt-3 text-sm">
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className={`h-4 w-4 shrink-0 ${ehPago ? 'text-[#B96F50]' : 'text-[#A3A88A]'}`} />
+                          <span>Até {plano.limite_arquivos || 0} arquivos enviados</span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className={`h-4 w-4 shrink-0 ${ehPago ? 'text-[#B96F50]' : 'text-[#A3A88A]'}`} />
+                          <span>{formatarLimiteBytes(plano.limite_storage_bytes)} de armazenamento seguro</span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className={`h-4 w-4 shrink-0 ${ehPago ? 'text-[#B96F50]' : 'text-[#A3A88A]'}`} />
+                          <span>Cursos, disciplinas, turmas e aulas ilimitadas</span>
+                        </li>
+                      </ul>
+                    </div>
+
+                    <Link
+                      href="/login"
+                      className={`w-full text-center rounded-xl py-2.5 text-sm font-semibold transition-colors ${
+                        ehPago
+                          ? 'bg-[#B96F50] text-[#F4F0E8] hover:bg-[#a65f42]'
+                          : 'bg-white/10 text-[#F4F0E8] hover:bg-white/20'
+                      }`}
+                    >
+                      {ehPago ? 'Assinar plano Pro' : 'Começar grátis'}
+                    </Link>
+                  </div>
+                )
+              })}
             </div>
+          )}
 
-            <div>
-              <label className="block text-sm font-medium text-grafite mb-1">
-                Senha
-              </label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Mínimo 6 caracteres"
-                className="w-full rounded-xl border border-areia bg-offwhite/50 px-3.5 py-2.5 text-sm text-grafite placeholder:text-grafite/40 focus:border-terracota focus:bg-white focus:outline-none"
-              />
-            </div>
+          <p className="text-center text-xs text-[#F4F0E8]/55 inline-flex items-center justify-center gap-1.5 w-full">
+            <ShieldCheck className="h-4 w-4 text-[#A3A88A]" />
+            <span>Pagamento seguro via Pix, boleto ou cartão de crédito.</span>
+          </p>
+        </div>
+      </section>
 
-            {erro && (
-              <div className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700 border border-rose-200">
-                {erro}
-              </div>
-            )}
-
-            {mensagem && (
-              <div className="flex items-start gap-2 rounded-xl bg-salvia/20 p-3 text-sm text-grafite border border-salvia">
-                <CheckCircle2 className="h-4 w-4 text-grafite shrink-0 mt-0.5" />
-                <span>{mensagem}</span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={carregando}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-terracota px-4 py-2.5 text-sm font-semibold text-offwhite shadow-sm hover:bg-terracota-hover disabled:opacity-50 transition-colors"
-            >
-              <span>
-                {carregando
-                  ? 'Aguarde...'
-                  : modoCadastro
-                  ? 'Criar minha conta'
-                  : 'Entrar no painel'}
-              </span>
-              {!carregando && <ArrowRight className="h-4 w-4" />}
-            </button>
-          </form>
-
-          <div className="pt-4 border-t border-areia/70 text-center text-sm text-grafite/75">
-            {modoCadastro ? 'Já possui uma conta?' : 'Ainda não tem cadastro?'}{' '}
-            <button
-              type="button"
-              onClick={() => {
-                setModoCadastro(!modoCadastro)
-                setErro('')
-                setMensagem('')
-              }}
-              className="font-semibold text-terracota hover:text-terracota-hover"
-            >
-              {modoCadastro ? 'Fazer login' : 'Cadastre-se gratuitamente'}
-            </button>
+      {/* Rodapé */}
+      <footer className="border-t border-[#D8D2C5] bg-[#F4F0E8] py-8 px-6">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#292B28]/65">
+          <p>© {new Date().getFullYear()} AulaPlan — Todos os direitos reservados.</p>
+          <div className="flex items-center gap-5">
+            <Link href="/termos" className="hover:text-[#292B28] hover:underline">
+              Termos de Uso
+            </Link>
+            <Link href="/privacidade" className="hover:text-[#292B28] hover:underline">
+              Política de Privacidade
+            </Link>
           </div>
         </div>
-      </div>
+      </footer>
     </div>
   )
 }

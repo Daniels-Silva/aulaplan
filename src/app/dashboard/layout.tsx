@@ -13,7 +13,8 @@ import {
   LogOut,
   Menu,
   X,
-  Sparkles
+  Sparkles,
+  HardDrive
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { getPerfilProfessor, PerfilProfessor } from '@/lib/auth'
@@ -27,29 +28,88 @@ const menuItens = [
   { href: '/dashboard/arquivos', label: 'Arquivos e Pastas', icon: FolderOpen }
 ]
 
+interface ResumoUso {
+  planoNome: string
+  usadoBytes: number
+  limiteBytes: number
+  arquivosTotal: number
+  limiteArquivos: number
+}
+
+function formatarTamanho(bytes: number) {
+  if (bytes === 0) return '0 MB'
+  const mb = bytes / (1024 * 1024)
+  if (mb < 1) return `${(bytes / 1024).toFixed(0)} KB`
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`
+  return `${mb.toFixed(1)} MB`
+}
+
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const router = useRouter()
   const [perfil, setPerfil] = useState<PerfilProfessor | null>(null)
+  const [uso, setUso] = useState<ResumoUso | null>(null)
   const [carregando, setCarregando] = useState(true)
   const [menuAbertoMobile, setMenuAbertoMobile] = useState(false)
 
   useEffect(() => {
-    async function verificarSessao() {
+    async function carregarSessaoEUso() {
       const dados = await getPerfilProfessor()
       if (!dados) {
-        router.replace('/')
+        router.replace('/login')
         return
       }
       setPerfil(dados)
+
+      // Busca uso atual, assinatura ativa e plano gratuito como fallback
+      const [resUso, resAssinatura, resPlanoGratuito] = await Promise.all([
+        supabase
+          .from('uso_armazenamento')
+          .select('storage_usado_bytes, arquivos_total')
+          .maybeSingle(),
+        supabase
+          .from('assinaturas')
+          .select('status, planos(nome, limite_arquivos, limite_storage_bytes)')
+          .eq('status', 'ativa')
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from('planos')
+          .select('nome, limite_arquivos, limite_storage_bytes')
+          .eq('nome', 'Gratuito')
+          .maybeSingle()
+      ])
+
+      const planoAtivoRel = resAssinatura.data?.planos as
+        | { nome: string; limite_arquivos: number; limite_storage_bytes: number }
+        | { nome: string; limite_arquivos: number; limite_storage_bytes: number }[]
+        | null
+        | undefined
+
+      const planoAtivo = Array.isArray(planoAtivoRel) ? planoAtivoRel[0] : planoAtivoRel
+      const plano = planoAtivo || resPlanoGratuito.data || {
+        nome: 'Gratuito',
+        limite_arquivos: 15,
+        limite_storage_bytes: 52428800 // 50 MB padrão
+      }
+
+      setUso({
+        planoNome: plano.nome || 'Gratuito',
+        usadoBytes: Number(resUso.data?.storage_usado_bytes || 0),
+        limiteBytes: Number(plano.limite_storage_bytes || 52428800),
+        arquivosTotal: Number(resUso.data?.arquivos_total || 0),
+        limiteArquivos: Number(plano.limite_arquivos || 15)
+      })
+
       setCarregando(false)
     }
-    verificarSessao()
-  }, [router])
+    carregarSessaoEUso()
+  }, [router, pathname])
 
   async function handleLogout() {
     await supabase.auth.signOut()
-    router.replace('/')
+    router.replace('/login')
   }
 
   function obterIniciais(nome?: string) {
@@ -59,11 +119,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return (partes[0][0] + partes[partes.length - 1][0]).toUpperCase()
   }
 
+  const percentualUso = uso
+    ? Math.min(100, Math.round((uso.usadoBytes / Math.max(1, uso.limiteBytes)) * 100))
+    : 0
+  const pertoDoLimite = percentualUso >= 85
+
   if (carregando) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-offwhite text-grafite/70 text-sm">
+      <div className="flex min-h-screen items-center justify-center bg-[#F4F0E8] text-[#292B28]/70 text-sm">
         <div className="flex items-center gap-2.5">
-          <div className="h-4 w-4 animate-spin rounded-full border-2 border-terracota border-t-transparent" />
+          <div className="h-4 w-4 animate-spin rounded-full border-2 border-[#B96F50] border-t-transparent" />
           <span>Carregando ambiente pedagógico...</span>
         </div>
       </div>
@@ -71,18 +136,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-offwhite text-grafite">
+    <div className="min-h-screen flex flex-col md:flex-row bg-[#F4F0E8] text-[#292B28]">
       {/* Cabeçalho Mobile */}
-      <header className="md:hidden flex items-center justify-between bg-grafite text-offwhite px-4 py-3 sticky top-0 z-30">
+      <header className="md:hidden flex items-center justify-between bg-[#292B28] text-[#F4F0E8] border-b border-white/10 px-4 py-3 sticky top-0 z-30">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-terracota text-offwhite">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#B96F50] text-[#F4F0E8] shadow-sm">
             <Sparkles className="h-4 w-4" />
           </div>
           <span className="font-bold tracking-tight">AulaPlan</span>
         </div>
         <button
           onClick={() => setMenuAbertoMobile(!menuAbertoMobile)}
-          className="rounded-lg p-2 text-areia hover:bg-white/10"
+          className="rounded-lg p-2 text-[#F4F0E8]/80 hover:bg-white/10"
           aria-label="Abrir menu"
         >
           {menuAbertoMobile ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -93,27 +158,27 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       {menuAbertoMobile && (
         <div
           onClick={() => setMenuAbertoMobile(false)}
-          className="fixed inset-0 bg-grafite/60 z-30 md:hidden"
+          className="fixed inset-0 bg-[#292B28]/60 z-30 md:hidden"
         />
       )}
 
-      {/* Menu Lateral (Sidebar Grafite) */}
+      {/* Menu Lateral (Sidebar) */}
       <aside
-        className={`fixed md:sticky top-0 left-0 z-40 h-screen w-64 bg-grafite text-offwhite flex flex-col justify-between transition-transform duration-200 ease-in-out ${
+        className={`fixed md:sticky top-0 left-0 z-40 h-screen w-64 bg-[#292B28] text-[#F4F0E8] flex flex-col justify-between transition-transform duration-200 ease-in-out ${
           menuAbertoMobile ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
         <div>
           {/* Identidade Visual do Produto */}
           <div className="p-6 border-b border-white/10 flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-terracota text-offwhite shadow-sm">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#B96F50] text-[#F4F0E8] shadow-sm">
               <Sparkles className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="font-bold text-base text-offwhite tracking-tight leading-none">
+              <h2 className="font-bold text-base tracking-tight leading-none">
                 AulaPlan
               </h2>
-              <span className="text-[11px] font-medium text-salvia">
+              <span className="text-[11px] font-medium text-[#A3A88A]">
                 Gestão Pedagógica
               </span>
             </div>
@@ -131,13 +196,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   onClick={() => setMenuAbertoMobile(false)}
                   className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all ${
                     ativo
-                      ? 'bg-terracota text-offwhite font-semibold shadow-sm'
-                      : 'text-areia/80 hover:bg-white/5 hover:text-offwhite'
+                      ? 'bg-[#B96F50] text-[#F4F0E8] font-semibold shadow-sm'
+                      : 'text-[#F4F0E8]/75 hover:bg-white/10 hover:text-[#F4F0E8]'
                   }`}
                 >
                   <Icone
                     className={`h-4 w-4 shrink-0 ${
-                      ativo ? 'text-offwhite' : 'text-salvia'
+                      ativo ? 'text-[#F4F0E8]' : 'text-[#A3A88A]'
                     }`}
                   />
                   <span>{item.label}</span>
@@ -147,23 +212,48 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </nav>
         </div>
 
-        {/* Perfil e Sair no Rodapé */}
-        <div className="p-4 border-t border-white/10 space-y-3 bg-black/15">
+        {/* Rodapé: Uso de Armazenamento + Perfil + Sair */}
+        <div className="p-4 border-t border-white/10 space-y-4">
+          {uso && (
+            <div className="rounded-xl bg-white/5 border border-white/10 p-3 space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#F4F0E8]">
+                  <HardDrive className="h-3.5 w-3.5 text-[#A3A88A]" />
+                  Plano {uso.planoNome}
+                </span>
+                <span className="text-[#F4F0E8]/65">{percentualUso}%</span>
+              </div>
+
+              <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    pertoDoLimite ? 'bg-[#B96F50]' : 'bg-[#A3A88A]'
+                  }`}
+                  style={{ width: `${percentualUso}%` }}
+                />
+              </div>
+
+              <p className="text-[11px] text-[#F4F0E8]/65">
+                {formatarTamanho(uso.usadoBytes)} de {formatarTamanho(uso.limiteBytes)} ({uso.arquivosTotal}/{uso.limiteArquivos} arq.)
+              </p>
+            </div>
+          )}
+
           <div className="flex items-center gap-3 px-1">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-salvia/20 border border-salvia/40 text-offwhite font-bold text-xs">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#B96F50]/25 text-[#F4F0E8] border border-[#B96F50]/40 font-bold text-xs">
               {obterIniciais(perfil?.nome)}
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-offwhite truncate">
+              <p className="text-sm font-semibold text-[#F4F0E8] truncate">
                 {perfil?.nome || 'Professor(a)'}
               </p>
-              <p className="text-xs text-areia/60 truncate">{perfil?.email}</p>
+              <p className="text-xs text-[#F4F0E8]/60 truncate">{perfil?.email}</p>
             </div>
           </div>
 
           <button
             onClick={handleLogout}
-            className="w-full flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-areia hover:bg-terracota hover:text-offwhite hover:border-terracota transition-colors"
+            className="w-full flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-[#F4F0E8]/85 hover:bg-[#B96F50] hover:border-[#B96F50] hover:text-[#F4F0E8] transition-colors"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span>Sair da conta</span>

@@ -1,5 +1,5 @@
 'use client'
-
+import Link from 'next/link'
 import { useEffect, useState, useRef } from 'react'
 import {
   FolderPlus,
@@ -12,7 +12,8 @@ import {
   Home,
   Search,
   X,
-  HardDrive
+  HardDrive,
+  Paperclip
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { getPerfilProfessor } from '@/lib/auth'
@@ -52,6 +53,8 @@ export default function ArquivosPage() {
   const [busca, setBusca] = useState('')
   const [carregando, setCarregando] = useState(true)
   const [enviandoArquivo, setEnviandoArquivo] = useState(false)
+  const [pastaDestinoId, setPastaDestinoId] = useState<string | null>(null)
+  const [pastaDestinoNome, setPastaDestinoNome] = useState<string | null>(null)
   const [erro, setErro] = useState('')
   const [sucesso, setSucesso] = useState('')
 
@@ -61,9 +64,9 @@ export default function ArquivosPage() {
 
   const inputArquivoRef = useRef<HTMLInputElement | null>(null)
 
-  async function carregarConteudo() {
+  async function carregarConteudo(limparErro = true) {
     setCarregando(true)
-    setErro('')
+    if (limparErro) setErro('')
 
     const parentId = pastaAtual?.id || null
 
@@ -124,6 +127,12 @@ export default function ArquivosPage() {
     }
   }
 
+  function abrirSeletorUpload(destinoId: string | null, destinoNome: string | null) {
+    setPastaDestinoId(destinoId)
+    setPastaDestinoNome(destinoNome)
+    inputArquivoRef.current?.click()
+  }
+
   async function handleCriarPasta(e: React.FormEvent) {
     e.preventDefault()
     if (!nomeNovaPasta.trim()) return
@@ -160,6 +169,9 @@ export default function ArquivosPage() {
   async function handleUploadArquivos(e: React.ChangeEvent<HTMLInputElement>) {
     const lista = e.target.files
     if (!lista || lista.length === 0) return
+
+    const idAlvo = pastaDestinoId
+    const nomeAlvo = pastaDestinoNome
 
     setEnviandoArquivo(true)
     setErro('')
@@ -201,14 +213,14 @@ export default function ArquivosPage() {
     const planoAtivo = Array.isArray(planoAtivoRel) ? planoAtivoRel[0] : planoAtivoRel
     const plano = planoAtivo || resPlanoGratuito.data || {
       nome: 'Gratuito',
-      limite_arquivos: 15,
-      limite_storage_bytes: 52428800
+      limite_arquivos: 5,
+      limite_storage_bytes: 20971520
     }
 
     let bytesUsados = Number(resUso.data?.storage_usado_bytes || 0)
     let arquivosUsados = Number(resUso.data?.arquivos_total || 0)
-    const limiteBytes = Number(plano.limite_storage_bytes || 52428800)
-    const limiteArquivos = Number(plano.limite_arquivos || 15)
+    const limiteBytes = Number(plano.limite_storage_bytes || 20971520)
+    const limiteArquivos = Number(plano.limite_arquivos || 5)
 
     let enviadosComSucesso = 0
 
@@ -216,7 +228,7 @@ export default function ArquivosPage() {
     for (const file of Array.from(lista)) {
       if (arquivosUsados + 1 > limiteArquivos) {
         setErro(
-          `Limite do plano ${plano.nome} atingido (${limiteArquivos} arquivos). Exclua arquivos antigos ou faça upgrade para o plano Pro.`
+          `Você chegou ao limite do plano ${plano.nome} (${limiteArquivos} arquivos). Exclua arquivos antigos ou faça upgrade para o plano Pro para liberar mais espaço.`
         )
         break
       }
@@ -243,7 +255,7 @@ export default function ArquivosPage() {
 
       const { error: dbError } = await supabase.from('arquivos').insert({
         pessoa_id: perfil.pessoaId,
-        pasta_id: pastaAtual?.id || null,
+        pasta_id: idAlvo,
         nome: file.name,
         storage_key: storageKey,
         mime_type: file.type || null,
@@ -260,16 +272,19 @@ export default function ArquivosPage() {
     }
 
     if (enviadosComSucesso > 0) {
+      const ondeTexto = nomeAlvo ? ` na pasta "${nomeAlvo}"` : ' na raiz (Início)'
       setSucesso(
         enviadosComSucesso === 1
-          ? 'Arquivo enviado com sucesso!'
-          : `${enviadosComSucesso} arquivos enviados com sucesso!`
+          ? `Arquivo enviado com sucesso${ondeTexto}!`
+          : `${enviadosComSucesso} arquivos enviados com sucesso${ondeTexto}!`
       )
     }
 
     e.target.value = ''
     setEnviandoArquivo(false)
-    await carregarConteudo()
+    setPastaDestinoId(null)
+    setPastaDestinoNome(null)
+    await carregarConteudo(false)
   }
 
   async function handleAbrirArquivo(arquivo: Arquivo) {
@@ -365,12 +380,18 @@ export default function ArquivosPage() {
           </button>
 
           <button
-            onClick={() => inputArquivoRef.current?.click()}
+            onClick={() => abrirSeletorUpload(pastaAtual?.id || null, pastaAtual?.nome || null)}
             disabled={enviandoArquivo}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#B96F50] px-4 py-2.5 text-sm font-semibold text-[#F4F0E8] shadow-sm hover:bg-[#a65f42] disabled:opacity-50 transition-colors"
           >
             <Upload className="h-4 w-4" />
-            <span>{enviandoArquivo ? 'Enviando...' : 'Enviar Arquivo'}</span>
+            <span>
+              {enviandoArquivo
+                ? 'Enviando...'
+                : pastaAtual
+                ? 'Enviar para esta pasta'
+                : 'Enviar arquivo (Raiz)'}
+            </span>
           </button>
 
           <input
@@ -430,15 +451,26 @@ export default function ArquivosPage() {
       </div>
 
       {/* Avisos de Erro / Sucesso */}
-      {erro && (
-        <div className="rounded-xl bg-rose-50 p-3.5 text-sm text-rose-700 border border-rose-200 flex items-center justify-between gap-3">
+{erro && (
+        <div className="rounded-xl bg-rose-50 p-3.5 text-sm text-rose-700 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <span>{erro}</span>
-          <button
-            onClick={() => setErro('')}
-            className="text-rose-500 hover:text-rose-800 shrink-0"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {erro.toLowerCase().includes('limite') || erro.toLowerCase().includes('espaço insuficiente') ? (
+              <Link
+                href="/dashboard/planos"
+                className="inline-flex items-center justify-center rounded-lg bg-[#B96F50] px-3 py-1.5 text-xs font-semibold text-[#F4F0E8] hover:bg-[#a65f42] transition-colors"
+              >
+                Ver plano Pro
+              </Link>
+            ) : null}
+            <button
+              onClick={() => setErro('')}
+              className="text-rose-500 hover:text-rose-800 shrink-0"
+              aria-label="Fechar aviso"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -471,7 +503,8 @@ export default function ArquivosPage() {
             </div>
             <p className="text-sm font-medium text-[#292B28]">Esta pasta está vazia</p>
             <p className="text-xs text-[#292B28]/65">
-              Crie uma <strong>Nova Pasta</strong> ou clique em <strong>Enviar Arquivo</strong>.
+              Crie uma <strong>Nova Pasta</strong> ou clique em{' '}
+              <strong>{pastaAtual ? 'Enviar para esta pasta' : 'Enviar arquivo (Raiz)'}</strong>.
             </p>
           </div>
         ) : (
@@ -480,7 +513,7 @@ export default function ArquivosPage() {
             {pastasFiltradas.map((pasta) => (
               <li
                 key={pasta.id}
-                className="flex items-center justify-between px-6 py-3.5 hover:bg-[#F4F0E8]/60 transition-colors"
+                className="flex items-center justify-between px-6 py-3.5 hover:bg-[#F4F0E8]/60 transition-colors gap-3"
               >
                 <button
                   onClick={() => entrarNaPasta(pasta)}
@@ -494,13 +527,25 @@ export default function ArquivosPage() {
                   </span>
                 </button>
 
-                <button
-                  onClick={() => handleExcluirPasta(pasta)}
-                  className="ml-4 inline-flex items-center justify-center rounded-xl border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50 transition-colors"
-                  title="Excluir pasta"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => abrirSeletorUpload(pasta.id, pasta.nome)}
+                    disabled={enviandoArquivo}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#D8D2C5] bg-white px-3 py-1.5 text-xs font-medium text-[#292B28] hover:bg-[#EAE5DA] disabled:opacity-50 transition-colors"
+                    title={`Anexar arquivo direto em "${pasta.nome}"`}
+                  >
+                    <Paperclip className="h-3.5 w-3.5 text-[#B96F50]" />
+                    <span className="hidden sm:inline">Anexar aqui</span>
+                  </button>
+
+                  <button
+                    onClick={() => handleExcluirPasta(pasta)}
+                    className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50 transition-colors"
+                    title="Excluir pasta"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </li>
             ))}
 

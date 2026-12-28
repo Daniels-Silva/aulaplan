@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState, useMemo, useRef } from 'react'
 import {
   Plus,
   Search,
@@ -15,7 +15,10 @@ import {
   X,
   BookOpen,
   Users,
-  Filter
+  Filter,
+  Copy,
+  Upload,
+  AlertCircle
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { getPerfilProfessor } from '@/lib/auth'
@@ -82,9 +85,13 @@ export default function AulasPage() {
   const [arquivosSelecionados, setArquivosSelecionados] = useState<string[]>([])
 
   const [editandoId, setEditandoId] = useState<string | null>(null)
+  const [duplicando, setDuplicando] = useState(false)
   const [carregando, setCarregando] = useState(true)
   const [salvando, setSalvando] = useState(false)
+  const [enviandoAnexo, setEnviandoAnexo] = useState(false)
   const [erro, setErro] = useState('')
+
+  const inputAnexoRef = useRef<HTMLInputElement | null>(null)
 
   async function carregarTudo() {
     setCarregando(true)
@@ -160,6 +167,7 @@ export default function AulasPage() {
 
   function limparFormulario() {
     setEditandoId(null)
+    setDuplicando(false)
     setTitulo('')
     setCursoId('')
     setDataAula('')
@@ -183,6 +191,120 @@ export default function AulasPage() {
   function fecharGaveta() {
     setGavetaAberta(false)
     limparFormulario()
+  }
+
+  async function handleUploadAnexoDireto(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    setEnviandoAnexo(true)
+    setErro('')
+
+    const perfil = await getPerfilProfessor()
+    if (!perfil) {
+      setErro('Sessão expirada. Faça login novamente.')
+      setEnviandoAnexo(false)
+      e.target.value = ''
+      return
+    }
+
+    // 1. Consulta o uso atual e os limites do plano do professor
+    const [resUso, resAssinatura, resPlanoGratuito] = await Promise.all([
+      supabase
+        .from('uso_armazenamento')
+        .select('storage_usado_bytes, arquivos_total')
+        .maybeSingle(),
+      supabase
+        .from('assinaturas')
+        .select('status, planos(nome, limite_arquivos, limite_storage_bytes)')
+        .eq('status', 'ativa')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('planos')
+        .select('nome, limite_arquivos, limite_storage_bytes')
+        .eq('nome', 'Gratuito')
+        .maybeSingle()
+    ])
+
+    const planoAtivoRel = resAssinatura.data?.planos as
+      | { nome: string; limite_arquivos: number; limite_storage_bytes: number }
+      | { nome: string; limite_arquivos: number; limite_storage_bytes: number }[]
+      | null
+      | undefined
+
+    const planoAtivo = Array.isArray(planoAtivoRel) ? planoAtivoRel[0] : planoAtivoRel
+    const plano = planoAtivo || resPlanoGratuito.data || {
+      nome: 'Gratuito',
+      limite_arquivos: 5,
+      limite_storage_bytes: 20971520
+    }
+
+    const bytesUsados = Number(resUso.data?.storage_usado_bytes || 0)
+    const arquivosUsados = Number(resUso.data?.arquivos_total || 0)
+    const limiteBytes = Number(plano.limite_storage_bytes || 20971520)
+    const limiteArquivos = Number(plano.limite_arquivos || 5)
+
+    if (arquivosUsados + 1 > limiteArquivos) {
+      setErro(
+        `Você chegou ao limite do plano ${plano.nome} (${limiteArquivos} arquivos). Exclua arquivos antigos ou faça upgrade para o plano Pro.`
+      )
+      setEnviandoAnexo(false)
+      e.target.value = ''
+      return
+    }
+
+    if (bytesUsados + file.size > limiteBytes) {
+      const limiteMb = (limiteBytes / (1024 * 1024)).toFixed(0)
+      setErro(
+        `Espaço insuficiente no plano ${plano.nome} (limite de ${limiteMb} MB). O arquivo "${file.name}" ultrapassa sua cota atual.`
+      )
+      setEnviandoAnexo(false)
+      e.target.value = ''
+      return
+    }
+
+    // 2. Faz upload no Storage e registra na tabela arquivos
+    const nomeLimpo = file.name.replace(/[^a-zA-Z0-9._-]/g, '_')
+    const storageKey = `${perfil.authUserId}/${Date.now()}_${nomeLimpo}`
+
+    const { error: uploadError } = await supabase.storage
+      .from('materiais-aulas')
+      .upload(storageKey, file)
+
+    if (uploadError) {
+      setErro(`Erro no upload de "${file.name}": ${uploadError.message}`)
+      setEnviandoAnexo(false)
+      e.target.value = ''
+      return
+    }
+
+    const { data: novoArquivo, error: dbError } = await supabase
+      .from('arquivos')
+      .insert({
+        pessoa_id: perfil.pessoaId,
+        pasta_id: null,
+        nome: file.name,
+        storage_key: storageKey,
+        mime_type: file.type || null,
+        tamanho_bytes: file.size
+      })
+      .select('id, nome, storage_key')
+      .single()
+
+    if (dbError || !novoArquivo) {
+      setErro(`Arquivo enviado, mas falhou ao registrar no banco: ${dbError?.message || 'Erro'}`)
+    } else {
+      // Adiciona na lista e já deixa marcado/vinculado nesta aula
+      setArquivosDisponiveis((prev) =>
+        [...prev, novoArquivo].sort((a, b) => a.nome.localeCompare(b.nome))
+      )
+      setArquivosSelecionados((prev) => [...prev, novoArquivo.id])
+    }
+
+    e.target.value = ''
+    setEnviandoAnexo(false)
   }
 
   async function handleSalvar(e: React.FormEvent) {
@@ -293,11 +415,32 @@ export default function AulasPage() {
 
   function iniciarEdicao(aula: AulaItem) {
     setEditandoId(aula.id)
+    setDuplicando(false)
     setTitulo(aula.titulo)
     setCursoId(aula.curso_id || '')
     setDataAula(aula.data_aula || '')
     setDuracaoMin(aula.duracao_min ? aula.duracao_min.toString() : '')
     setStatus(aula.status || 'planejada')
+    setObjetivo(aula.objetivo || '')
+    setConteudo(aula.conteudo || '')
+    setMetodologia(aula.metodologia || '')
+    setAvaliacao(aula.avaliacao || '')
+
+    setDisciplinasSelecionadas(aula.aula_disciplinas?.map((d) => d.disciplina_id) || [])
+    setTurmasSelecionadas(aula.aula_turmas?.map((t) => t.turma_id) || [])
+    setArquivosSelecionados(aula.aula_arquivos?.map((a) => a.arquivo_id) || [])
+    setErro('')
+    setGavetaAberta(true)
+  }
+
+  function iniciarDuplicacao(aula: AulaItem) {
+    setEditandoId(null)
+    setDuplicando(true)
+    setTitulo(`${aula.titulo} (Cópia)`)
+    setCursoId(aula.curso_id || '')
+    setDataAula('')
+    setDuracaoMin(aula.duracao_min ? aula.duracao_min.toString() : '50')
+    setStatus('rascunho')
     setObjetivo(aula.objetivo || '')
     setConteudo(aula.conteudo || '')
     setMetodologia(aula.metodologia || '')
@@ -539,7 +682,7 @@ export default function AulasPage() {
                   </div>
 
                   {/* Ações do Card */}
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       onClick={() => setAulaVisualizando(aula)}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-areia bg-offwhite/60 px-3 py-1.5 text-xs font-medium text-grafite hover:bg-areia/40 hover:text-terracota transition-colors"
@@ -547,6 +690,15 @@ export default function AulasPage() {
                     >
                       <Eye className="h-3.5 w-3.5" />
                       <span>Visualizar</span>
+                    </button>
+
+                    <button
+                      onClick={() => iniciarDuplicacao(aula)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-areia bg-offwhite/60 px-3 py-1.5 text-xs font-medium text-grafite hover:bg-areia/40 transition-colors"
+                      title="Duplicar esta aula como rascunho"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Duplicar</span>
                     </button>
 
                     <button
@@ -636,7 +788,7 @@ export default function AulasPage() {
         )}
       </div>
 
-      {/* GAVETA LATERAL (DRAWER) PARA CRIAR / EDITAR AULA */}
+      {/* GAVETA LATERAL (DRAWER) PARA CRIAR / EDITAR / DUPLICAR AULA */}
       {gavetaAberta && (
         <div className="fixed inset-0 z-50 flex justify-end">
           <div
@@ -647,10 +799,16 @@ export default function AulasPage() {
             <div className="flex items-center justify-between px-6 py-4 border-b border-areia bg-white">
               <div>
                 <h2 className="text-lg font-bold text-grafite">
-                  {editandoId ? 'Editar Plano de Aula' : 'Novo Plano de Aula'}
+                  {editandoId
+                    ? 'Editar Plano de Aula'
+                    : duplicando
+                    ? 'Duplicar Plano de Aula'
+                    : 'Novo Plano de Aula'}
                 </h2>
                 <p className="text-xs text-grafite/65">
-                  Preencha os campos pedagógicos e vincule seus materiais.
+                  {duplicando
+                    ? 'Revise os dados copiados antes de salvar o novo plano.'
+                    : 'Preencha os campos pedagógicos e vincule seus materiais.'}
                 </p>
               </div>
               <button
@@ -662,6 +820,18 @@ export default function AulasPage() {
             </div>
 
             <form onSubmit={handleSalvar} className="flex-1 overflow-y-auto p-6 space-y-5">
+              {/* Banner de aviso quando estiver duplicando */}
+              {duplicando && (
+                <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-900">
+                  <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                  <p>
+                    Aula duplicada como <strong>rascunho</strong>. Atente-se à{' '}
+                    <strong>Data da Aula</strong>, à <strong>Disciplina</strong> e à{' '}
+                    <strong>Turma</strong> antes de salvar.
+                  </p>
+                </div>
+              )}
+
               <div>
                 <label className="block text-sm font-medium text-grafite mb-1">
                   Título / Tema da Aula *
@@ -707,12 +877,23 @@ export default function AulasPage() {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-grafite mb-1">Data da Aula</label>
+                  <label className="flex items-center justify-between text-sm font-medium text-grafite mb-1">
+                    <span>Data da Aula</span>
+                    {duplicando && !dataAula && (
+                      <span className="text-[11px] font-semibold text-amber-700">
+                        Defina a nova data
+                      </span>
+                    )}
+                  </label>
                   <input
                     type="date"
                     value={dataAula}
                     onChange={(e) => setDataAula(e.target.value)}
-                    className="w-full rounded-xl border border-areia bg-white px-3 py-2 text-sm text-grafite focus:border-terracota focus:outline-none"
+                    className={`w-full rounded-xl border px-3 py-2 text-sm text-grafite focus:outline-none transition-colors ${
+                      duplicando && !dataAula
+                        ? 'border-amber-400 bg-amber-50/70 ring-1 ring-amber-300 focus:border-amber-500'
+                        : 'border-areia bg-white focus:border-terracota'
+                    }`}
                   />
                 </div>
 
@@ -732,10 +913,21 @@ export default function AulasPage() {
 
               {/* Vínculos múltiplos */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="rounded-xl border border-areia p-3 bg-white">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-grafite/60 mb-2">
-                    Disciplinas
-                  </p>
+                <div
+                  className={`rounded-xl border p-3 bg-white transition-colors ${
+                    duplicando ? 'border-amber-300 ring-1 ring-amber-200/70' : 'border-areia'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 mb-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-grafite/60">
+                      Disciplinas
+                    </p>
+                    {duplicando && (
+                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                        Revisar
+                      </span>
+                    )}
+                  </div>
                   {disciplinas.length === 0 ? (
                     <p className="text-xs text-grafite/45">Nenhuma cadastrada.</p>
                   ) : (
@@ -757,10 +949,21 @@ export default function AulasPage() {
                   )}
                 </div>
 
-                <div className="rounded-xl border border-areia p-3 bg-white">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-grafite/60 mb-2">
-                    Turmas
-                  </p>
+                <div
+                  className={`rounded-xl border p-3 bg-white transition-colors ${
+                    duplicando ? 'border-amber-300 ring-1 ring-amber-200/70' : 'border-areia'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 mb-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-grafite/60">
+                      Turmas
+                    </p>
+                    {duplicando && (
+                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                        Revisar
+                      </span>
+                    )}
+                  </div>
                   {turmas.length === 0 ? (
                     <p className="text-xs text-grafite/45">Nenhuma cadastrada.</p>
                   ) : (
@@ -782,10 +985,29 @@ export default function AulasPage() {
                   )}
                 </div>
 
-                <div className="rounded-xl border border-areia p-3 bg-white">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-grafite/60 mb-2">
-                    Materiais
-                  </p>
+                <div className="rounded-xl border border-areia p-3 bg-white flex flex-col">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-grafite/60">
+                      Materiais
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => inputAnexoRef.current?.click()}
+                      disabled={enviandoAnexo}
+                      className="inline-flex items-center gap-1 rounded-md bg-terracota/10 px-1.5 py-0.5 text-[10px] font-semibold text-terracota hover:bg-terracota/20 disabled:opacity-50 transition-colors"
+                      title="Enviar novo arquivo do computador"
+                    >
+                      <Upload className="h-2.5 w-2.5" />
+                      <span>{enviandoAnexo ? 'Subindo...' : 'Enviar novo'}</span>
+                    </button>
+                    <input
+                      ref={inputAnexoRef}
+                      type="file"
+                      onChange={handleUploadAnexoDireto}
+                      className="hidden"
+                    />
+                  </div>
+
                   {arquivosDisponiveis.length === 0 ? (
                     <p className="text-xs text-grafite/45">Nenhum arquivo.</p>
                   ) : (
@@ -876,7 +1098,7 @@ export default function AulasPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={salvando}
+                  disabled={salvando || enviandoAnexo}
                   className="rounded-xl bg-terracota px-6 py-2.5 text-sm font-semibold text-offwhite shadow-sm hover:bg-terracota-hover disabled:opacity-50"
                 >
                   {salvando ? 'Salvando...' : editandoId ? 'Salvar alterações' : 'Salvar Plano de Aula'}

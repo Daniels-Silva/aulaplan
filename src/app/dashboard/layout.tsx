@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
@@ -14,7 +14,8 @@ import {
   Menu,
   X,
   Sparkles,
-  HardDrive
+  HardDrive,
+  Camera
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { getPerfilProfessor, PerfilProfessor } from '@/lib/auth'
@@ -50,7 +51,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [perfil, setPerfil] = useState<PerfilProfessor | null>(null)
   const [uso, setUso] = useState<ResumoUso | null>(null)
   const [carregando, setCarregando] = useState(true)
+  const [enviandoAvatar, setEnviandoAvatar] = useState(false)
   const [menuAbertoMobile, setMenuAbertoMobile] = useState(false)
+
+  const inputAvatarRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
     async function carregarSessaoEUso() {
@@ -90,16 +94,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       const planoAtivo = Array.isArray(planoAtivoRel) ? planoAtivoRel[0] : planoAtivoRel
       const plano = planoAtivo || resPlanoGratuito.data || {
         nome: 'Gratuito',
-        limite_arquivos: 15,
-        limite_storage_bytes: 52428800 // 50 MB padrão
+        limite_arquivos: 5,
+        limite_storage_bytes: 20971520 // 20 MB padrão
       }
 
       setUso({
         planoNome: plano.nome || 'Gratuito',
         usadoBytes: Number(resUso.data?.storage_usado_bytes || 0),
-        limiteBytes: Number(plano.limite_storage_bytes || 52428800),
+        limiteBytes: Number(plano.limite_storage_bytes || 20971520),
         arquivosTotal: Number(resUso.data?.arquivos_total || 0),
-        limiteArquivos: Number(plano.limite_arquivos || 15)
+        limiteArquivos: Number(plano.limite_arquivos || 5)
       })
 
       setCarregando(false)
@@ -110,6 +114,58 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   async function handleLogout() {
     await supabase.auth.signOut()
     router.replace('/login')
+  }
+
+  async function handleUploadAvatar(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file || !perfil) return
+
+    if (!file.type.startsWith('image/')) {
+      alert('Selecione um arquivo de imagem (JPG, PNG, WEBP...).')
+      return
+    }
+
+    if (file.size > 3 * 1024 * 1024) {
+      alert('A imagem deve ter no máximo 3 MB.')
+      return
+    }
+
+    setEnviandoAvatar(true)
+
+    try {
+      const extensao = file.name.split('.').pop() || 'jpg'
+      const caminhoArquivo = `${perfil.authUserId}/avatar_${Date.now()}.${extensao}`
+
+      const { error: uploadError } = await supabase.storage
+        .from('avatars')
+        .upload(caminhoArquivo, file, { upsert: true })
+
+      if (uploadError) {
+        alert(`Erro ao enviar foto: ${uploadError.message}`)
+        setEnviandoAvatar(false)
+        return
+      }
+
+      const { data: urlData } = supabase.storage
+        .from('avatars')
+        .getPublicUrl(caminhoArquivo)
+
+      const publicUrl = urlData.publicUrl
+
+      const { error: dbError } = await supabase
+        .from('pessoas')
+        .update({ avatar_url: publicUrl, updated_at: new Date().toISOString() })
+        .eq('id', perfil.pessoaId)
+
+      if (dbError) {
+        alert(`Foto enviada, mas erro ao salvar no perfil: ${dbError.message}`)
+      } else {
+        setPerfil({ ...perfil, avatarUrl: publicUrl })
+      }
+    } finally {
+      if (inputAvatarRef.current) inputAvatarRef.current.value = ''
+      setEnviandoAvatar(false)
+    }
   }
 
   function obterIniciais(nome?: string) {
@@ -123,6 +179,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     ? Math.min(100, Math.round((uso.usadoBytes / Math.max(1, uso.limiteBytes)) * 100))
     : 0
   const pertoDoLimite = percentualUso >= 85
+  const ehGratuito = uso?.planoNome.toLowerCase().includes('gratuito')
 
   if (carregando) {
     return (
@@ -236,13 +293,58 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <p className="text-[11px] text-[#F4F0E8]/65">
                 {formatarTamanho(uso.usadoBytes)} de {formatarTamanho(uso.limiteBytes)} ({uso.arquivosTotal}/{uso.limiteArquivos} arq.)
               </p>
+
+              <Link
+                href="/dashboard/planos"
+                onClick={() => setMenuAbertoMobile(false)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#A3A88A] px-3 py-1.5 text-[11px] font-bold text-[#292B28] hover:bg-[#b2b79b] transition-colors"
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>{ehGratuito ? 'Fazer Upgrade' : 'Gerenciar Plano'}</span>
+              </Link>
             </div>
           )}
 
+          {/* Avatar clicável para alterar foto + Nome/E-mail */}
           <div className="flex items-center gap-3 px-1">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#B96F50]/25 text-[#F4F0E8] border border-[#B96F50]/40 font-bold text-xs">
-              {obterIniciais(perfil?.nome)}
-            </div>
+            <button
+              type="button"
+              onClick={() => inputAvatarRef.current?.click()}
+              disabled={enviandoAvatar}
+              title="Clique para alterar sua foto de perfil"
+              className="group relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#B96F50]/25 text-[#F4F0E8] border border-[#B96F50]/40 font-bold text-xs cursor-pointer"
+            >
+              {perfil?.avatarUrl ? (
+                <img
+                  src={perfil.avatarUrl}
+                  alt={perfil.nome || 'Foto de perfil'}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <span>{obterIniciais(perfil?.nome)}</span>
+              )}
+
+              <div
+                className={`absolute inset-0 flex items-center justify-center bg-black/55 transition-opacity ${
+                  enviandoAvatar ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                }`}
+              >
+                {enviandoAvatar ? (
+                  <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                ) : (
+                  <Camera className="h-3.5 w-3.5 text-white" />
+                )}
+              </div>
+            </button>
+
+            <input
+              ref={inputAvatarRef}
+              type="file"
+              accept="image/*"
+              onChange={handleUploadAvatar}
+              className="hidden"
+            />
+
             <div className="min-w-0">
               <p className="text-sm font-semibold text-[#F4F0E8] truncate">
                 {perfil?.nome || 'Professor(a)'}

@@ -1,8 +1,19 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import fs from 'fs'
+import path from 'path'
 
-const ASAAS_BASE_URL = process.env.ASAAS_API_URL || 'https://sandbox.asaas.com/api/v3'
-const ASAAS_API_KEY = process.env.ASAAS_API_KEY || ''
+function getEnvLocal(chave: string) {
+  try {
+    const envPath = path.join(process.cwd(), '.env.local')
+    const conteudo = fs.readFileSync(envPath, 'utf8')
+    const linha = conteudo.split(/\r?\n/).find((l) => l.startsWith(`${chave}=`))
+    if (!linha) return ''
+    return linha.slice(chave.length + 1).trim().replace(/^['"]|['"]$/g, '')
+  } catch {
+    return ''
+  }
+}
 
 function getSupabaseAdmin() {
   return createClient(
@@ -13,6 +24,14 @@ function getSupabaseAdmin() {
 
 export async function POST(req: Request) {
   try {
+    const ASAAS_BASE_URL = (
+      process.env.ASAAS_API_URL || getEnvLocal('ASAAS_API_URL') || 'https://sandbox.asaas.com/api/v3'
+    ).trim()
+
+    const ASAAS_API_KEY = (
+      process.env.ASAAS_API_KEY || getEnvLocal('ASAAS_API_KEY')
+    ).trim().replace(/^['"]|['"]$/g, '')
+
     const body = await req.json()
     const { pessoaId, nome, email, cpfCnpj, planoId } = body
 
@@ -20,6 +39,20 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { error: 'Dados incompletos para iniciar a assinatura.' },
         { status: 400 }
+      )
+    }
+
+    if (!ASAAS_API_KEY) {
+      return NextResponse.json(
+        { error: 'ASAAS_API_KEY não configurada no servidor.' },
+        { status: 500 }
+      )
+    }
+
+    if (!ASAAS_API_KEY) {
+      return NextResponse.json(
+        { error: 'ASAAS_API_KEY não configurada no servidor.' },
+        { status: 500 }
       )
     }
 

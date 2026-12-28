@@ -1,4 +1,4 @@
-import { supabase } from './supabase'
+import { supabase } from '@/lib/supabase'
 
 export interface PerfilProfessor {
   authUserId: string
@@ -6,34 +6,37 @@ export interface PerfilProfessor {
   pessoaId: string
   nome: string
   email: string
+  avatarUrl: string | null
 }
 
 export async function getPerfilProfessor(): Promise<PerfilProfessor | null> {
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return null
+  const { data: userData, error: userError } = await supabase.auth.getUser()
+  const user = userData?.user
 
-  const { data: usuario, error } = await supabase
+  if (userError || !user) return null
+
+  const { data: usuario, error: usuarioError } = await supabase
     .from('usuarios')
-    .select(`
-      id,
-      pessoa_id,
-      pessoas (
-        nome,
-        email
-      )
-    `)
+    .select('id, pessoa_id, pessoas ( id, nome, email, avatar_url )')
     .eq('auth_user_id', user.id)
-    .single()
+    .maybeSingle()
 
-  if (error || !usuario) return null
+  if (usuarioError || !usuario) return null
 
-  const pessoa = Array.isArray(usuario.pessoas) ? usuario.pessoas[0] : usuario.pessoas
+  const pessoaRel = usuario.pessoas as
+    | { id: string; nome: string; email: string; avatar_url: string | null }
+    | { id: string; nome: string; email: string; avatar_url: string | null }[]
+    | null
+    | undefined
+
+  const pessoa = Array.isArray(pessoaRel) ? pessoaRel[0] : pessoaRel
 
   return {
     authUserId: user.id,
     usuarioId: usuario.id,
     pessoaId: usuario.pessoa_id,
-    nome: pessoa?.nome || user.email || 'Professor(a)',
-    email: pessoa?.email || user.email || ''
+    nome: pessoa?.nome || user.user_metadata?.nome || user.email?.split('@')[0] || 'Professor(a)',
+    email: pessoa?.email || user.email || '',
+    avatarUrl: pessoa?.avatar_url || null
   }
 }

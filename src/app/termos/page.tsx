@@ -26,7 +26,7 @@ export default function TermosPage() {
           <header className="border-b border-[#D8D2C5] pb-5">
             <h1 className="text-2xl font-bold text-[#292B28]">Termos de Uso</h1>
             <p className="text-xs text-[#292B28]/55 mt-1">
-              Última atualização: {new Date().toLocaleDateString('pt-BR')}
+              Última atualização: 29/12/2026
             </p>
           </header>
 

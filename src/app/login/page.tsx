@@ -111,7 +111,7 @@ export default function LoginPage() {
         </div>
 
         <p className="text-xs text-[#F4F0E8]/45">
-          © {new Date().getFullYear()} AulaPlan — Todos os direitos reservados.
+          © 2026 AulaPlan — Todos os direitos reservados.
         </p>
       </div>
 

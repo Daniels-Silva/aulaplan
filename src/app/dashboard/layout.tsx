@@ -15,7 +15,8 @@ import {
   X,
   Sparkles,
   HardDrive,
-  Camera
+  Camera,
+  ShieldCheck
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { getPerfilProfessor, PerfilProfessor } from '@/lib/auth'
@@ -179,6 +180,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     ? Math.min(100, Math.round((uso.usadoBytes / Math.max(1, uso.limiteBytes)) * 100))
     : 0
   const pertoDoLimite = percentualUso >= 85
+  const isAdmin = (perfil?.email || '').toLowerCase() === 'danielmurielsilva@gmail.com'
   const ehGratuito = uso?.planoNome.toLowerCase().includes('gratuito')
 
   if (carregando) {
@@ -266,6 +268,24 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 </Link>
               )
             })}
+            {isAdmin && (
+  <Link
+    href="/dashboard/admin"
+    onClick={() => setMenuAbertoMobile(false)}
+    className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all ${
+      pathname === '/dashboard/admin'
+        ? 'bg-[#B96F50] text-[#F4F0E8] font-semibold shadow-sm'
+        : 'text-[#F4F0E8]/75 hover:bg-white/10 hover:text-[#F4F0E8]'
+    }`}
+  >
+    <ShieldCheck
+      className={`h-4 w-4 shrink-0 ${
+        pathname === '/dashboard/admin' ? 'text-[#F4F0E8]' : 'text-[#A3A88A]'
+      }`}
+    />
+    <span>Admin</span>
+  </Link>
+)}
           </nav>
         </div>
 

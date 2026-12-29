@@ -240,7 +240,7 @@ export default function LandingPage() {
       {/* Rodapé */}
       <footer className="border-t border-[#D8D2C5] bg-[#F4F0E8] py-8 px-6">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#292B28]/65">
-          <p>© {new Date().getFullYear()} AulaPlan — Todos os direitos reservados.</p>
+        <p>© 2026 AulaPlan — Todos os direitos reservados.</p>
           <div className="flex items-center gap-5">
             <Link href="/termos" className="hover:text-[#292B28] hover:underline">
               Termos de Uso

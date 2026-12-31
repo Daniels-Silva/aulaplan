@@ -281,7 +281,7 @@ export default function LandingPage() {
               className="h-5 w-5 object-contain"
             />
             <span className="font-semibold text-[#292B28]">Sederis</span>
-            <span>• © {new Date().getFullYear()}</span>
+           <span>• © 2026</span>
           </div>
 
           <div className="flex items-center gap-6">

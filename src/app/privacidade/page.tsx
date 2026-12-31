@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { Sparkles, ArrowLeft } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 
 export default function PrivacidadePage() {
   return (
@@ -7,15 +7,24 @@ export default function PrivacidadePage() {
       <div className="max-w-3xl mx-auto space-y-8">
         <div className="flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#B96F50] text-[#F4F0E8]">
-              <Sparkles className="h-4 w-4" />
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white border border-[#D8D2C5] overflow-hidden shadow-sm">
+              <img
+                src="/logo-sederis.png"
+                alt="Sederis"
+                className="h-9 w-9 scale-110 object-contain"
+              />
             </div>
-            <span className="font-bold text-lg">AulaPlan</span>
+            <div>
+              <span className="block font-bold text-lg leading-none">Sederis</span>
+              <span className="block text-[11px] font-medium text-[#292B28]/60">
+                Gestão Pedagógica
+              </span>
+            </div>
           </Link>
 
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-[#292B28]/70 hover:text-[#292B28]"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-[#292B28]/70 hover:text-[#292B28] transition-colors"
           >
             <ArrowLeft className="h-4 w-4" />
             <span>Voltar</span>
@@ -26,7 +35,7 @@ export default function PrivacidadePage() {
           <header className="border-b border-[#D8D2C5] pb-5">
             <h1 className="text-2xl font-bold text-[#292B28]">Política de Privacidade (LGPD)</h1>
             <p className="text-xs text-[#292B28]/55 mt-1">
-              Última atualização: 29/12/2026
+              Última atualização: 31/12/2026
             </p>
           </header>
 
@@ -42,7 +51,7 @@ export default function PrivacidadePage() {
           <section className="space-y-2">
             <h2 className="text-base font-bold text-[#292B28]">2. Uso e Armazenamento Seguro</h2>
             <p>
-              Seus dados são utilizados exclusivamente para fornecer e manter os recursos do AulaPlan.
+              Seus dados são utilizados exclusivamente para fornecer e manter os recursos do Sederis.
               Utilizamos controle de acesso por usuário (Row Level Security) e armazenamento privado
               com links temporários para impedir o acesso de terceiros aos seus materiais.
             </p>

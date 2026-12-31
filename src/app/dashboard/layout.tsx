@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
@@ -30,7 +30,9 @@ const menuItens = [
   { href: '/dashboard/arquivos', label: 'Arquivos e Pastas', icon: FolderOpen }
 ]
 
-interface ResumoUso {
+const ADMIN_EMAIL = 'danielmurielsilva@gmail.com'
+
+interface UsoPlano {
   planoNome: string
   usadoBytes: number
   limiteBytes: number
@@ -39,42 +41,50 @@ interface ResumoUso {
 }
 
 function formatarTamanho(bytes: number) {
-  if (bytes === 0) return '0 MB'
+  if (!bytes || bytes === 0) return '0 MB'
   const mb = bytes / (1024 * 1024)
   if (mb < 1) return `${(bytes / 1024).toFixed(0)} KB`
-  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`
+  if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`
   return `${mb.toFixed(1)} MB`
 }
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const router = useRouter()
-  const [perfil, setPerfil] = useState<PerfilProfessor | null>(null)
-  const [uso, setUso] = useState<ResumoUso | null>(null)
+  const inputAvatarRef = useRef<HTMLInputElement>(null)
+
+  const [perfil, setPerfil] = useState<(PerfilProfessor & { avatarUrl?: string | null }) | null>(null)
+  const [uso, setUso] = useState<UsoPlano | null>(null)
   const [carregando, setCarregando] = useState(true)
   const [enviandoAvatar, setEnviandoAvatar] = useState(false)
   const [menuAbertoMobile, setMenuAbertoMobile] = useState(false)
 
-  const inputAvatarRef = useRef<HTMLInputElement | null>(null)
-
   useEffect(() => {
-    async function carregarSessaoEUso() {
+    async function carregarAmbiente() {
       const dados = await getPerfilProfessor()
       if (!dados) {
-        router.replace('/login')
+        router.replace('/')
         return
       }
-      setPerfil(dados)
 
-      // Busca uso atual, assinatura ativa e plano gratuito como fallback
-      const [resUso, resAssinatura, resPlanoGratuito] = await Promise.all([
-        supabase
-          .from('uso_armazenamento')
-          .select('storage_usado_bytes, arquivos_total')
-          .maybeSingle(),
+      // Busca avatar_url em pessoas
+      const { data: pessoa } = await supabase
+        .from('pessoas')
+        .select('avatar_url')
+        .eq('id', dados.pessoaId)
+        .maybeSingle()
+
+      setPerfil({
+        ...dados,
+        avatarUrl: pessoa?.avatar_url || null
+      })
+
+      // Busca plano ativo e uso de arquivos
+      const [resAssinatura, resPlanoPadrao, resArquivos] = await Promise.all([
         supabase
           .from('assinaturas')
           .select('status, planos(nome, limite_arquivos, limite_storage_bytes)')
+          .eq('pessoa_id', dados.pessoaId)
           .eq('status', 'ativa')
           .order('created_at', { ascending: false })
           .limit(1)
@@ -82,90 +92,82 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         supabase
           .from('planos')
           .select('nome, limite_arquivos, limite_storage_bytes')
-          .eq('nome', 'Gratuito')
-          .maybeSingle()
+          .eq('preco', 0)
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from('arquivos')
+          .select('tamanho_bytes')
+          .eq('pessoa_id', dados.pessoaId)
       ])
 
-      const planoAtivoRel = resAssinatura.data?.planos as
+      const relPlano = resAssinatura.data?.planos as
         | { nome: string; limite_arquivos: number; limite_storage_bytes: number }
         | { nome: string; limite_arquivos: number; limite_storage_bytes: number }[]
         | null
         | undefined
 
-      const planoAtivo = Array.isArray(planoAtivoRel) ? planoAtivoRel[0] : planoAtivoRel
-      const plano = planoAtivo || resPlanoGratuito.data || {
+      const planoAtivo = Array.isArray(relPlano) ? relPlano[0] : relPlano
+      const planoFinal = planoAtivo || resPlanoPadrao.data || {
         nome: 'Gratuito',
         limite_arquivos: 5,
-        limite_storage_bytes: 20971520 // 20 MB padrão
+        limite_storage_bytes: 20 * 1024 * 1024
       }
 
+      const arquivosLista = resArquivos.data || []
+      const usadoBytes = arquivosLista.reduce((acc, item) => acc + (item.tamanho_bytes || 0), 0)
+
       setUso({
-        planoNome: plano.nome || 'Gratuito',
-        usadoBytes: Number(resUso.data?.storage_usado_bytes || 0),
-        limiteBytes: Number(plano.limite_storage_bytes || 20971520),
-        arquivosTotal: Number(resUso.data?.arquivos_total || 0),
-        limiteArquivos: Number(plano.limite_arquivos || 5)
+        planoNome: planoFinal.nome,
+        usadoBytes,
+        limiteBytes: planoFinal.limite_storage_bytes,
+        arquivosTotal: arquivosLista.length,
+        limiteArquivos: planoFinal.limite_arquivos
       })
 
       setCarregando(false)
     }
-    carregarSessaoEUso()
-  }, [router, pathname])
+
+    carregarAmbiente()
+  }, [router])
 
   async function handleLogout() {
     await supabase.auth.signOut()
-    router.replace('/login')
+    router.replace('/')
   }
 
   async function handleUploadAvatar(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file || !perfil) return
 
-    if (!file.type.startsWith('image/')) {
-      alert('Selecione um arquivo de imagem (JPG, PNG, WEBP...).')
-      return
-    }
-
-    if (file.size > 3 * 1024 * 1024) {
-      alert('A imagem deve ter no máximo 3 MB.')
-      return
-    }
-
     setEnviandoAvatar(true)
-
     try {
-      const extensao = file.name.split('.').pop() || 'jpg'
-      const caminhoArquivo = `${perfil.authUserId}/avatar_${Date.now()}.${extensao}`
+      const ext = file.name.split('.').pop() || 'png'
+      const filePath = `${perfil.authUserId}/avatar_${Date.now()}.${ext}`
 
       const { error: uploadError } = await supabase.storage
         .from('avatars')
-        .upload(caminhoArquivo, file, { upsert: true })
+        .upload(filePath, file, { upsert: true })
 
-      if (uploadError) {
-        alert(`Erro ao enviar foto: ${uploadError.message}`)
-        setEnviandoAvatar(false)
-        return
-      }
+      if (uploadError) throw uploadError
 
       const { data: urlData } = supabase.storage
         .from('avatars')
-        .getPublicUrl(caminhoArquivo)
+        .getPublicUrl(filePath)
 
       const publicUrl = urlData.publicUrl
 
-      const { error: dbError } = await supabase
+      await supabase
         .from('pessoas')
-        .update({ avatar_url: publicUrl, updated_at: new Date().toISOString() })
+        .update({ avatar_url: publicUrl })
         .eq('id', perfil.pessoaId)
 
-      if (dbError) {
-        alert(`Foto enviada, mas erro ao salvar no perfil: ${dbError.message}`)
-      } else {
-        setPerfil({ ...perfil, avatarUrl: publicUrl })
-      }
+      setPerfil((prev) => (prev ? { ...prev, avatarUrl: publicUrl } : prev))
+    } catch (err) {
+      console.error('Erro ao enviar avatar:', err)
     } finally {
-      if (inputAvatarRef.current) inputAvatarRef.current.value = ''
       setEnviandoAvatar(false)
+      if (inputAvatarRef.current) inputAvatarRef.current.value = ''
     }
   }
 
@@ -176,12 +178,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return (partes[0][0] + partes[partes.length - 1][0]).toUpperCase()
   }
 
+  const isAdmin = perfil?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()
+  const ehGratuito = (uso?.planoNome || 'Gratuito').toLowerCase() === 'gratuito'
   const percentualUso = uso
-    ? Math.min(100, Math.round((uso.usadoBytes / Math.max(1, uso.limiteBytes)) * 100))
+    ? Math.min(100, Math.round((uso.usadoBytes / (uso.limiteBytes || 1)) * 100))
     : 0
-  const pertoDoLimite = percentualUso >= 85
-  const isAdmin = (perfil?.email || '').toLowerCase() === 'danielmurielsilva@gmail.com'
-  const ehGratuito = uso?.planoNome.toLowerCase().includes('gratuito')
+  const pertoDoLimite = percentualUso >= 80
 
   if (carregando) {
     return (
@@ -197,12 +199,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[#F4F0E8] text-[#292B28]">
       {/* Cabeçalho Mobile */}
-      <header className="md:hidden flex items-center justify-between bg-[#292B28] text-[#F4F0E8] border-b border-white/10 px-4 py-3 sticky top-0 z-30">
+      <header className="md:hidden flex items-center justify-between bg-[#292B28] text-[#F4F0E8] px-4 py-3 sticky top-0 z-30">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#B96F50] text-[#F4F0E8] shadow-sm">
-            <Sparkles className="h-4 w-4" />
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#F4F0E8] overflow-hidden shadow-sm">
+            <img
+              src="/logo-sederis.png"
+              alt="Sederis"
+              className="h-6 w-6 object-contain"
+            />
           </div>
-          <span className="font-bold tracking-tight">AulaPlan</span>
+          <span className="font-bold tracking-tight">Sederis</span>
         </div>
         <button
           onClick={() => setMenuAbertoMobile(!menuAbertoMobile)}
@@ -230,12 +236,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div>
           {/* Identidade Visual do Produto */}
           <div className="p-6 border-b border-white/10 flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#B96F50] text-[#F4F0E8] shadow-sm">
-              <Sparkles className="h-5 w-5" />
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F4F0E8] overflow-hidden shadow-sm">
+              <img
+                src="/logo-sederis.png"
+                alt="Sederis"
+                className="h-9 w-9 object-contain"
+              />
             </div>
             <div>
               <h2 className="font-bold text-base tracking-tight leading-none">
-                AulaPlan
+                Sederis
               </h2>
               <span className="text-[11px] font-medium text-[#A3A88A]">
                 Gestão Pedagógica
@@ -268,24 +278,25 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 </Link>
               )
             })}
+
             {isAdmin && (
-  <Link
-    href="/dashboard/admin"
-    onClick={() => setMenuAbertoMobile(false)}
-    className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all ${
-      pathname === '/dashboard/admin'
-        ? 'bg-[#B96F50] text-[#F4F0E8] font-semibold shadow-sm'
-        : 'text-[#F4F0E8]/75 hover:bg-white/10 hover:text-[#F4F0E8]'
-    }`}
-  >
-    <ShieldCheck
-      className={`h-4 w-4 shrink-0 ${
-        pathname === '/dashboard/admin' ? 'text-[#F4F0E8]' : 'text-[#A3A88A]'
-      }`}
-    />
-    <span>Admin</span>
-  </Link>
-)}
+              <Link
+                href="/dashboard/admin"
+                onClick={() => setMenuAbertoMobile(false)}
+                className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all ${
+                  pathname === '/dashboard/admin'
+                    ? 'bg-[#B96F50] text-[#F4F0E8] font-semibold shadow-sm'
+                    : 'text-[#F4F0E8]/75 hover:bg-white/10 hover:text-[#F4F0E8]'
+                }`}
+              >
+                <ShieldCheck
+                  className={`h-4 w-4 shrink-0 ${
+                    pathname === '/dashboard/admin' ? 'text-[#F4F0E8]' : 'text-[#A3A88A]'
+                  }`}
+                />
+                <span>Admin</span>
+              </Link>
+            )}
           </nav>
         </div>
 

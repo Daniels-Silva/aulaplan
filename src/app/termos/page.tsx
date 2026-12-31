@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { Sparkles, ArrowLeft } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 
 export default function TermosPage() {
   return (
@@ -7,15 +7,24 @@ export default function TermosPage() {
       <div className="max-w-3xl mx-auto space-y-8">
         <div className="flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#B96F50] text-[#F4F0E8]">
-              <Sparkles className="h-4 w-4" />
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white border border-[#D8D2C5] overflow-hidden shadow-sm">
+              <img
+                src="/logo-sederis.png"
+                alt="Sederis"
+                className="h-9 w-9 scale-110 object-contain"
+              />
             </div>
-            <span className="font-bold text-lg">AulaPlan</span>
+            <div>
+              <span className="block font-bold text-lg leading-none">Sederis</span>
+              <span className="block text-[11px] font-medium text-[#292B28]/60">
+                Gestão Pedagógica
+              </span>
+            </div>
           </Link>
 
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-[#292B28]/70 hover:text-[#292B28]"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-[#292B28]/70 hover:text-[#292B28] transition-colors"
           >
             <ArrowLeft className="h-4 w-4" />
             <span>Voltar</span>
@@ -26,14 +35,14 @@ export default function TermosPage() {
           <header className="border-b border-[#D8D2C5] pb-5">
             <h1 className="text-2xl font-bold text-[#292B28]">Termos de Uso</h1>
             <p className="text-xs text-[#292B28]/55 mt-1">
-              Última atualização: 29/12/2026
+              Última atualização: 31/12/2026
             </p>
           </header>
 
           <section className="space-y-2">
             <h2 className="text-base font-bold text-[#292B28]">1. Aceitação dos Termos</h2>
             <p>
-              Ao criar uma conta e utilizar o <strong>AulaPlan</strong>, você concorda com estes Termos de Uso.
+              Ao criar uma conta e utilizar o <strong>Sederis</strong>, você concorda com estes Termos de Uso.
               O sistema oferece ferramentas digitais para planejamento de aulas, organização de cursos,
               disciplinas, turmas e armazenamento de materiais pedagógicos.
             </p>
@@ -50,7 +59,7 @@ export default function TermosPage() {
           <section className="space-y-2">
             <h2 className="text-base font-bold text-[#292B28]">3. Planos, Limites e Assinaturas</h2>
             <p>
-              O AulaPlan disponibiliza plano gratuito com limites de armazenamento e quantidade de arquivos,
+              O Sederis disponibiliza plano gratuito com limites de armazenamento e quantidade de arquivos,
               além de planos pagos mediante assinatura recorrente. Os limites e valores vigentes ficam
               sempre visíveis na plataforma. O cancelamento pode ser solicitado a qualquer momento, sem multa.
             </p>
@@ -60,7 +69,7 @@ export default function TermosPage() {
             <h2 className="text-base font-bold text-[#292B28]">4. Propriedade do Conteúdo</h2>
             <p>
               Todos os planos de aula, textos e arquivos enviados pelo professor permanecem de sua exclusiva
-              propriedade. O AulaPlan apenas armazena e disponibiliza esses dados para o próprio titular da conta.
+              propriedade. O Sederis apenas armazena e disponibiliza esses dados para o próprio titular da conta.
             </p>
           </section>
 
@@ -68,7 +77,7 @@ export default function TermosPage() {
             <h2 className="text-base font-bold text-[#292B28]">5. Disponibilidade e Suporte</h2>
             <p>
               Trabalhamos para manter a plataforma disponível e segura continuamente. Eventuais manutenções
-              programadas ou dúvidas podem ser tratadas pelo canal de suporte oficial do AulaPlan.
+              programadas ou dúvidas podem ser tratadas pelo canal de suporte oficial do Sederis.
             </p>
           </section>
         </article>

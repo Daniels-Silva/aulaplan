@@ -43,7 +43,7 @@ export default function RedefinirSenhaPage() {
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#B96F50] text-[#F4F0E8]">
             <Sparkles className="h-4 w-4" />
           </div>
-          <span className="font-bold text-lg text-[#292B28]">AulaPlan</span>
+          <span className="font-bold text-lg text-[#292B28]">Sederis</span>
         </div>
 
         <h1 className="text-xl font-bold text-center mb-1">Definir nova senha</h1>

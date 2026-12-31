@@ -118,7 +118,7 @@ export async function POST(req: Request) {
         value: Number(plano.preco),
         nextDueDate,
         cycle: 'MONTHLY',
-        description: `Assinatura AulaPlan — Plano ${plano.nome}`
+        description: `Assinatura Sederis — Plano ${plano.nome}`
       })
     })
 

@@ -149,7 +149,7 @@ export default function AdminPage() {
         </div>
         <h1 className="text-xl font-bold text-[#292B28]">Acesso restrito</h1>
         <p className="text-sm text-[#292B28]/70">
-          Esta área é exclusiva do administrador do AulaPlan.
+          Esta área é exclusiva do administrador do Sederis.
         </p>
       </div>
     )

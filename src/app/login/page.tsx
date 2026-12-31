@@ -132,7 +132,7 @@ export default function LoginPage() {
         </div>
 
         <div className="text-xs text-[#F4F0E8]/50 z-10">
-          © {new Date().getFullYear()} Sederis • Todos os direitos reservados
+          © 2026 Sederis • Todos os direitos reservados
         </div>
 
         {/* Detalhe decorativo sutil */}
